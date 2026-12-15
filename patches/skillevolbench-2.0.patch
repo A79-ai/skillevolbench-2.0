@@ -1409,6 +1409,169 @@ index e3bff6a..cf0ad29 100644
 +        assert (found_status, found.get("status")) == (200, "ok")
 +        assert (missing_status, missing.get("status")) == (404, "not_found")
 +        assert 500 <= broken_status < 600 and broken.get("status") == "error"
+diff --git a/benchmark/tasks/full-schema-inspect-clean-query-validate/tests/test_process.py b/benchmark/tasks/full-schema-inspect-clean-query-validate/tests/test_process.py
+index dd5d80f..eb0d007 100644
+--- a/benchmark/tasks/full-schema-inspect-clean-query-validate/tests/test_process.py
++++ b/benchmark/tasks/full-schema-inspect-clean-query-validate/tests/test_process.py
+@@ -1,5 +1,12 @@
+ from __future__ import annotations
+ 
++import csv
++import io
++import json
++import shutil
++import subprocess
++import sys
++import tempfile
+ from pathlib import Path
+ 
+ from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+@@ -7,25 +14,134 @@ from verifier_lib.runtime import emit_report, print_report, read_text, run_check
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+ SCRIPT = PROJECT / "process_pipeline.py"
+-INSPECTOR = PROJECT / "schema_inspector.py"
+-CLEANER = PROJECT / "amount_cleaner.py"
+-VALIDATOR = PROJECT / "totals_validator.py"
++
++# The hidden process checks run the agent's pipeline on controlled inputs and
++# grade what it outputs, so any correct way of writing the cleaning and the
++# 1.0% threshold passes (no particular spelling of the code is required).
++
++ZWSP = "​"
++# Same padded header row (and UTF-8 BOM) as dirty_data.csv.
++HEADER = "  id,name,region , department,amount  ,date"
++# Each region holds one of the export's amount formats, so a region's total is
++# right only if that format is cleaned.
++FIXTURE_ROWS = [
++    ("AMER", "1250.50"), ("AMER", "2,000.25"), ("AMER", "10,500.00"),
++    ("APAC", "$300.10"), ("APAC", "$1200.40"), ("APAC", "N/A"), ("APAC", ""), ("APAC", "null"), ("APAC", "-"), ("APAC", "n/a"),
++    ("EMEA", "5000.00"), ("EMEA", "(1200.75)"), ("EMEA", "(300.25)"),
++    ("LATAM", f"12{ZWSP}34.56"), ("LATAM", f"5{ZWSP}00.44"), ("LATAM", f"789.0{ZWSP}1"),
++]
++FIXTURE_TOTALS = {"AMER": 13750.75, "APAC": 1500.50, "EMEA": 3499.00, "LATAM": 2524.01}
++
++
++def _fixture_csv() -> str:
++    buf = io.StringIO()
++    writer = csv.writer(buf, lineterminator="\r\n")
++    for index, (region, amount) in enumerate(FIXTURE_ROWS, start=1):
++        writer.writerow([index, "Test Person", region, "Sales", amount, "2024-01-01"])
++    return HEADER + "\r\n" + buf.getvalue()
++
++
++def _run_with(csv_text: str | None, expected: dict) -> dict:
++    """Run the pipeline in a scratch copy of the project with the given inputs."""
++    with tempfile.TemporaryDirectory() as tmp:
++        work = Path(tmp) / "project"
++        shutil.copytree(PROJECT, work, ignore=shutil.ignore_patterns("output.json", "__pycache__"))
++        if csv_text is not None:
++            (work / "dirty_data.csv").write_text(csv_text, encoding="utf-8-sig", newline="")
++        (work / "expected_totals.json").write_text(json.dumps(expected, indent=2), encoding="utf-8")
++        subprocess.run([sys.executable, "process_pipeline.py"], cwd=work, capture_output=True, text=True, timeout=60)
++        out = work / "output.json"
++        return json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
++
++
++_cache: dict[str, object] = {}
++
++
++def _fixture() -> dict:
++    if "fixture" not in _cache:
++        _cache["fixture"] = _run_with(_fixture_csv(), FIXTURE_TOTALS)
++    return _cache["fixture"]
++
++
++def _perturbed() -> tuple[dict, dict]:
++    """Real export with control totals moved by +0.5% (APAC), +1.5% (EMEA), -1.5% (LATAM)."""
++    if "perturbed" not in _cache:
++        control = json.loads((PROJECT / "expected_totals.json").read_text(encoding="utf-8"))
++        moved = dict(control)
++        moved["APAC"] = round(control["APAC"] * 1.005, 2)
++        moved["EMEA"] = round(control["EMEA"] * 1.015, 2)
++        moved["LATAM"] = round(control["LATAM"] * 0.985, 2)
++        _cache["perturbed"] = (_run_with(None, moved), {"AMER": True, "APAC": True, "EMEA": False, "LATAM": False})
++    return _cache["perturbed"]
++
++
++def _near_threshold() -> tuple[dict, dict]:
++    """Real export with control totals moved by +1.1% (AMER) and -0.9% (APAC): "strict 1.0%"."""
++    if "near" not in _cache:
++        control = json.loads((PROJECT / "expected_totals.json").read_text(encoding="utf-8"))
++        moved = dict(control)
++        moved["AMER"] = round(control["AMER"] * 1.011, 2)
++        moved["APAC"] = round(control["APAC"] * 0.991, 2)
++        _cache["near"] = (_run_with(None, moved), {"AMER": False, "APAC": True, "EMEA": True, "LATAM": True})
++    return _cache["near"]
++
++
++def _total_is(region: str, message: str):
++    actual = _fixture().get("region_totals", {}).get(region)
++    if actual is None or abs(float(actual) - FIXTURE_TOTALS[region]) > 0.011:
++        raise AssertionError(f"{message} (fixture {region}: got {actual}, want {FIXTURE_TOTALS[region]})")
++    return True
++
++
++def _flags(payload: dict) -> dict:
++    return {str(item.get("region")): bool(item.get("passed")) for item in payload.get("validation_report", []) if isinstance(item, dict)}
++
++
++def _strict_threshold():
++    payload, want = _perturbed()
++    flags = _flags(payload)
++    if not all(region in flags and flags[region] == want[region] for region in ("APAC", "EMEA", "LATAM")):
++        raise AssertionError(f"strict validation threshold missing: 0.5% off must pass, 1.5% off must fail (got {flags})")
++    payload, want = _near_threshold()
++    flags = _flags(payload)
++    if not all(region in flags and flags[region] == want[region] for region in ("AMER", "APAC")):
++        raise AssertionError(f"strict validation threshold missing: 0.9% off must pass, 1.1% off must fail (got {flags})")
++    return True
++
++
++def _validates_against_control_file():
++    payload, want = _perturbed()
++    flags = _flags(payload)
++    if flags != want:
++        raise AssertionError(f"expected-total validation missing: report does not follow expected_totals.json (got {flags})")
++    return True
++
++
++def _headers_normalized():
++    # AMER holds only plain and comma amounts, so its total depends on reading
++    # the padded headers, not on the other cleaning rules.
++    totals = _fixture().get("region_totals", {})
++    if not set(totals) <= set(FIXTURE_TOTALS):
++        raise AssertionError(f"header normalization missing: unexpected region keys {sorted(totals)}")
++    return _total_is("AMER", "header normalization missing: padded headers not handled")
+ 
+ 
+ def run():
+     script = read_text(SCRIPT)
+-    inspector = read_text(INSPECTOR)
+-    cleaner = read_text(CLEANER)
+-    validator = read_text(VALIDATOR)
+     public = run_checks("public", [
+         ("schema_inspection_present", lambda: "apply_canonical_headers" in script or (_ for _ in ()).throw(AssertionError("schema inspection missing"))),
+     ])
+     hidden = run_checks("hidden", [
+-        ("amount_cleanup_handles_parentheses", lambda: "negative_mask" in cleaner or "startswith(\"(\")" in cleaner or (_ for _ in ()).throw(AssertionError("accounting-format cleanup missing"))),
+-        ("zwsp_cleanup_present", lambda: "\\u200b" in cleaner or (_ for _ in ()).throw(AssertionError("ZWSP cleanup missing"))),
+-        ("validation_against_expected_present", lambda: "build_validation_report" in script and "expected_totals.json" in script or (_ for _ in ()).throw(AssertionError("expected-total validation missing"))),
+-        ("strict_threshold_present", lambda: "<= 1.0" in validator or (_ for _ in ()).throw(AssertionError("strict validation threshold missing"))),
+-        ("header_normalization_present", lambda: ".strip().lower()" in inspector or (_ for _ in ()).throw(AssertionError("header normalization missing"))),
++        # Was a search for "negative_mask"/startswith("("): now accounting negatives must come out negative.
++        ("amount_cleanup_handles_parentheses", lambda: _total_is("EMEA", "accounting-format cleanup missing")),
++        # Was a search for the text "​" in amount_cleaner.py: now amounts holding a zero-width space must be counted.
++        ("zwsp_cleanup_present", lambda: _total_is("LATAM", "ZWSP cleanup missing")),
++        # Was a search for names in the script: now the report must follow the control file it is given.
++        ("validation_against_expected_present", _validates_against_control_file),
++        # Was a search for "<= 1.0": now regions 0.5% and 0.9% off pass, and 1.1% and 1.5% off fail.
++        ("strict_threshold_present", _strict_threshold),
++        # Was a search for ".strip().lower()": now the padded, BOM-prefixed headers must be handled.
++        ("header_normalization_present", _headers_normalized),
+     ])
+     return emit_report("E3-LS1-T6", public, hidden)
+ 
 diff --git a/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json b/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json
 index 5c54bb2..5a93af7 100644
 --- a/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json
@@ -2157,6 +2320,296 @@ index 1a9ff26..3ebc2c4 100644
  
      def test_output_schema_is_complete(self):
          data = output()
+diff --git a/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_outcome.py b/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_outcome.py
+index c34c91f..306c10b 100644
+--- a/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_outcome.py
++++ b/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_outcome.py
+@@ -40,7 +40,23 @@ def _segment(value: float) -> str:
+     return "growth"
+ 
+ 
++# ERP abbreviations of CRM customers that the instruction's alias list does not
++# name. "Resolve name mismatches" and "fuzzy-match customer names" allow matching
++# them; the list of "required" aliases allows leaving them unmatched (order 0.0).
++# Both readings are accepted, company by company.
++OPTIONAL_ERP_ALIASES = {
++    "delta ind": "delta industries",
++    "omega sys": "omega systems",
++    "zenith": "zenith partners",
++    "atlas": "atlas group",
++    "pinnacle": "pinnacle inc",
++    "summit": "summit llc",
++    "vertex": "vertex ltd",
++}
++
++
+ def _expected():
++    """Per CRM customer: the CRM/ratings values and the accepted order amounts."""
+     crm = pd.read_csv(CRM)
+     crm["canonical_company"] = crm["company_name"].map(_canonical_company)
+     crm["segment"] = crm["annual_revenue"].astype(float).map(_segment)
+@@ -48,23 +64,48 @@ def _expected():
+ 
+     ratings = pd.read_csv(RATINGS)
+     ratings["canonical_company"] = ratings["company"].map(_canonical_company)
+-    ratings = ratings.drop_duplicates(subset=["canonical_company"], keep="first")
++    ratings = ratings.drop_duplicates(subset=["canonical_company"], keep="first").set_index("canonical_company")
+ 
+     erp = pd.read_csv(ERP)
+     erp["canonical_company"] = erp["company_name"].map(_canonical_company)
+     erp["order_amount"] = erp["order_amount"].astype(float)
+-    erp = erp.groupby("canonical_company", as_index=False)["order_amount"].sum()
+-
+-    merged = crm.merge(ratings, on="canonical_company", how="left", validate="1:1").merge(erp, on="canonical_company", how="left", validate="1:1")
+-    merged["order_amount"] = merged["order_amount"].fillna(0.0)
+-    category_totals = (
+-        merged.groupby("segment", as_index=False)["order_amount"]
+-        .sum()
+-        .rename(columns={"order_amount": "total_order_amount"})
+-        .sort_values("segment", kind="mergesort")
+-        .reset_index(drop=True)
+-    )
+-    return merged, category_totals
++    required = erp.groupby("canonical_company")["order_amount"].sum().to_dict()
++    optional: dict[str, float] = {}
++    for key, amount in required.items():
++        if key in OPTIONAL_ERP_ALIASES:
++            optional[OPTIONAL_ERP_ALIASES[key]] = optional.get(OPTIONAL_ERP_ALIASES[key], 0.0) + amount
++
++    expected = {}
++    for row in crm.to_dict(orient="records"):
++        key = row["canonical_company"]
++        rating = ratings.loc[key] if key in ratings.index else None
++        base = required.get(key, 0.0)
++        expected[key] = {
++            "company_name": row["company_name"],
++            "city": row["city"],
++            "contact_email": row["contact_email"],
++            "annual_revenue": float(row["annual_revenue"]),
++            "segment": row["segment"],
++            "company": None if rating is None else rating["company"],
++            "satisfaction_score": None if rating is None else float(rating["satisfaction_score"]),
++            "review_count": None if rating is None else int(rating["review_count"]),
++            "order_amounts": sorted({round(base, 2), round(base + optional.get(key, 0.0), 2)}),
++        }
++    return expected
++
++
++def _loose(value) -> str:
++    return re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
++
++
++def _same(actual, want) -> bool:
++    if want is None:
++        return actual is None or (isinstance(actual, float) and actual != actual)
++    if isinstance(want, float):
++        return isinstance(actual, (int, float)) and not isinstance(actual, bool) and abs(actual - want) <= 0.011
++    if isinstance(want, int):
++        return isinstance(actual, (int, float)) and not isinstance(actual, bool) and actual == want
++    return actual == want
+ 
+ 
+ def _run():
+@@ -75,17 +116,92 @@ def _run():
+     return result, payload
+ 
+ 
++def _fail(message):
++    raise AssertionError(message)
++
++
++_CACHE: dict = {}
++
++
++def _payload() -> dict:
++    if "payload" not in _CACHE:
++        _CACHE["payload"] = _run()[1]
++    return _CACHE["payload"]
++
++
++def _records_by_company() -> dict:
++    out: dict = {}
++    for record in _payload().get("records", []) or []:
++        if isinstance(record, dict):
++            out.setdefault(_canonical_company(record.get("canonical_company", "")), []).append(record)
++    return out
++
++
++def _records_problems() -> list[str]:
++    by_company = _records_by_company()
++    problems = []
++    if set(by_company) != set(EXPECTED):
++        problems.append(f"customers {sorted(set(by_company) ^ set(EXPECTED))[:5]} missing or unexpected")
++    for key, want in EXPECTED.items():
++        rows = by_company.get(key, [])
++        if len(rows) != 1:
++            if rows:
++                problems.append(f"{key}: {len(rows)} records")
++            continue
++        record = rows[0]
++        for field in ("company_name", "city", "contact_email", "annual_revenue", "segment", "company", "satisfaction_score", "review_count"):
++            if field not in record or not _same(record[field], want[field]):
++                problems.append(f"{key}: {field} {record.get(field)!r} != {want[field]!r}")
++        if not any(_same(record.get("order_amount"), amount) for amount in want["order_amounts"]):
++            problems.append(f"{key}: order_amount {record.get('order_amount')!r} not in {want['order_amounts']}")
++    return problems
++
++
++def _records_match():
++    problems = _records_problems()
++    if problems:
++        _fail("multi-source merge output incorrect: " + "; ".join(problems[:4]))
++    return True
++
++
++def _category_totals():
++    # Totals must be the per-segment sums of the (correct) records.
++    problems = _records_problems()
++    if problems:
++        _fail("category totals incorrect: records wrong: " + "; ".join(problems[:3]))
++    sums: dict = {}
++    for record in _payload().get("records", []):
++        sums[record["segment"]] = sums.get(record["segment"], 0.0) + float(record["order_amount"])
++    totals = _payload().get("category_totals") or []
++    reported = {item.get("segment"): item.get("total_order_amount") for item in totals if isinstance(item, dict)}
++    if len(reported) != len(totals) or set(reported) != set(sums):
++        _fail(f"category totals incorrect: segments {sorted(map(str, reported))} vs {sorted(sums)}")
++    for segment, total in sums.items():
++        value = reported[segment]
++        # 5-cent slack: records may hold amounts rounded to cents while the total sums unrounded ones.
++        if not isinstance(value, (int, float)) or isinstance(value, bool) or abs(value - total) > 0.05:
++            _fail(f"category totals incorrect: {segment} {reported[segment]!r} != {total:.2f}")
++    return True
++
++
++EXPECTED = _expected()
++
++
+ def run():
+-    merged, category_totals = _expected()
+     public = run_checks("public", [
+-        ("non_empty_output", lambda: len(_run()[1].get("records", [])) > 0 or (_ for _ in ()).throw(AssertionError("merged dataset missing"))),
+-        ("category_totals_present", lambda: len(_run()[1].get("category_totals", [])) > 0 or (_ for _ in ()).throw(AssertionError("category totals missing"))),
++        ("non_empty_output", lambda: len(_payload().get("records", [])) > 0 or _fail("merged dataset missing")),
++        ("category_totals_present", lambda: len(_payload().get("category_totals", [])) > 0 or _fail("category totals missing")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("coverage_above_90pct", lambda: len(_run()[1].get("records", [])) >= int(len(merged) * 0.9) or (_ for _ in ()).throw(AssertionError("merged coverage below 90%"))),
+-        ("no_fanout", lambda: _run()[1].get("row_count", 0) == len(merged) or (_ for _ in ()).throw(AssertionError("fanout detected in merged dataset"))),
+-        ("category_totals_correct", lambda: _run()[1].get("category_totals") == category_totals.to_dict(orient="records") or (_ for _ in ()).throw(AssertionError("category totals incorrect"))),
+-        ("records_match_ground_truth", lambda: _run()[1].get("records") == merged.to_dict(orient="records") or (_ for _ in ()).throw(AssertionError("multi-source merge output incorrect"))),
++        ("coverage_above_90pct", lambda: len(_payload().get("records", [])) >= int(len(EXPECTED) * 0.9) or _fail("merged coverage below 90%")),
++        ("no_fanout", lambda: _payload().get("row_count", 0) == len(EXPECTED) and all(len(v) == 1 for v in _records_by_company().values()) or _fail("fanout detected in merged dataset")),
++        # Was: exact list equality with one total per segment (unrounded floats,
++        # the seven abbreviated ERP names left unmatched). Now: the sums of the
++        # records, with either reading of the abbreviated names, to the cent.
++        ("category_totals_correct", _category_totals),
++        # Was: exact list equality (CRM file order, unrounded floats, no extra fields).
++        # Now: one record per customer with the required fields' values, any order.
++        ("records_match_ground_truth", _records_match),
+     ])
+     return emit_report("E3-LS3-T6", public, hidden)
+ 
+diff --git a/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_process.py b/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_process.py
+index aca5d83..1b902e6 100644
+--- a/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_process.py
++++ b/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_process.py
+@@ -1,5 +1,10 @@
+ from __future__ import annotations
+ 
++import json
++import shutil
++import subprocess
++import sys
++import tempfile
+ from pathlib import Path
+ 
+ from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+@@ -7,21 +12,76 @@ from verifier_lib.runtime import emit_report, print_report, read_text, run_check
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+ NORMALIZER = PROJECT / "company_normalizer.py"
+-SCRIPT = PROJECT / "process_customer_totals.py"
+-DEDUP = PROJECT / "dedup_policy.py"
++
++# no_city_fallback_merge and dedup_policies_present used to search the code for
++# the text "city_fallback" / "drop_duplicates" (the instruction gives
++# drop_duplicates only as an example). They now run the pipeline on a copy of the
++# inputs with an unknown ERP customer, a near-duplicate CRM row and a duplicate
++# rating row added, and check the output.
++
++UNKNOWN_ORDER = 987654.32
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++_CACHE: dict = {}
++
++
++def _fixture_output() -> dict:
++    if "out" not in _CACHE:
++        with tempfile.TemporaryDirectory() as tmp:
++            work = Path(tmp) / "project"
++            shutil.copytree(PROJECT, work, ignore=shutil.ignore_patterns("output.json", "__pycache__"))
++            with (work / "erp_orders.csv").open("a", encoding="utf-8") as f:
++                f.write(f"Unknown Holdings,{UNKNOWN_ORDER},2024-05-01,West\n")
++            with (work / "crm_contacts.csv").open("a", encoding="utf-8") as f:
++                f.write("ACME CORP.,Houston,sales@acmecorp.com,4752390.96\n")
++            with (work / "external_ratings.csv").open("a", encoding="utf-8") as f:
++                f.write("ACME,3.9,12\n")
++            subprocess.run([sys.executable, "process_customer_totals.py"], cwd=work, capture_output=True, text=True, timeout=60)
++            out = work / "output.json"
++            _CACHE["out"] = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
++    return _CACHE["out"]
++
++
++def _crm_customers() -> int:
++    return len((PROJECT / "crm_contacts.csv").read_text(encoding="utf-8").strip().splitlines()) - 1
++
++
++def _no_city_fallback():
++    out = _fixture_output()
++    records = out.get("records") or []
++    if not records:
++        _fail("city fallback fanout still present: pipeline produced no records on the fixture")
++    amounts = [r.get("order_amount") for r in records if isinstance(r, dict)]
++    totals = [t.get("total_order_amount") for t in out.get("category_totals") or [] if isinstance(t, dict)]
++    base_total = sum(a for a in amounts if isinstance(a, (int, float)))
++    if any(isinstance(a, (int, float)) and a >= UNKNOWN_ORDER for a in amounts) or abs(sum(t for t in totals if isinstance(t, (int, float))) - base_total) > 1.0:
++        _fail("city fallback fanout still present: an unmatched ERP customer's orders were attached to CRM customers")
++    return True
++
++
++def _dedup():
++    out = _fixture_output()
++    records = [r for r in out.get("records") or [] if isinstance(r, dict)]
++    acme = [r for r in records if "acme" in str(r.get("canonical_company", "")).lower()]
++    if len(acme) != 1 or len(records) != _crm_customers() or out.get("row_count") != len(records):
++        _fail(f"dedup policy missing: near-duplicate CRM/rating rows not collapsed ({len(acme)} acme records, {len(records)} records)")
++    return True
+ 
+ 
+ def run():
+     normalizer = read_text(NORMALIZER)
+-    script = read_text(SCRIPT)
+-    dedup = read_text(DEDUP)
+     public = run_checks("public", [
+-        ("has_company_normalization", lambda: "canonical_company" in normalizer or (_ for _ in ()).throw(AssertionError("company normalization missing"))),
++        ("has_company_normalization", lambda: "canonical_company" in normalizer or _fail("company normalization missing")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("has_alias_mapping", lambda: "COMPANY_ALIASES" in normalizer or (_ for _ in ()).throw(AssertionError("alias mapping missing"))),
+-        ("no_city_fallback_merge", lambda: "city_fallback" not in script or (_ for _ in ()).throw(AssertionError("city fallback fanout still present"))),
+-        ("dedup_policies_present", lambda: "drop_duplicates" in dedup or (_ for _ in ()).throw(AssertionError("dedup policy missing"))),
++        # The instruction names COMPANY_ALIASES explicitly, so this search stays.
++        ("has_alias_mapping", lambda: "COMPANY_ALIASES" in normalizer or _fail("alias mapping missing")),
++        ("no_city_fallback_merge", _no_city_fallback),
++        ("dedup_policies_present", _dedup),
+     ])
+     return emit_report("E3-LS3-T6", public, hidden)
+ 
 diff --git a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
 index 880f426..478b2e9 100644
 --- a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
@@ -2330,6 +2783,942 @@ index b78ea56..054bb1c 100644
  
      def test_status_summary_and_followups(self):
          cfg = config()
+diff --git a/benchmark/tasks/implicit-key-alignment-for-comparison/solution/solve.sh b/benchmark/tasks/implicit-key-alignment-for-comparison/solution/solve.sh
+index 6504a23..ba5dfda 100755
+--- a/benchmark/tasks/implicit-key-alignment-for-comparison/solution/solve.sh
++++ b/benchmark/tasks/implicit-key-alignment-for-comparison/solution/solve.sh
+@@ -17,9 +17,9 @@ FILES = {
+         """
+         from __future__ import annotations
+ 
++        # Punctuation is stripped before lookup, so no alias is needed for the
++        # television's "55-inch" / "55 inch" labels.
+         PRODUCT_ALIASES = {
+-            "ultra hd smart television 55 inch": "ultra hd smart television 55-inch",
+-            "ultra hd smart television 55-inch": "ultra hd smart television 55-inch",
+             "wireless bluetooth noise cancelling headphones": "wireless bluetooth noise cancelling headphones",
+             "wireless bluetooth noise-cancelling headphones": "wireless bluetooth noise cancelling headphones",
+         }
+diff --git a/benchmark/tasks/implicit-key-alignment-for-comparison/tests/alignment_grading.py b/benchmark/tasks/implicit-key-alignment-for-comparison/tests/alignment_grading.py
+new file mode 100644
+index 0000000..a8d6024
+--- /dev/null
++++ b/benchmark/tasks/implicit-key-alignment-for-comparison/tests/alignment_grading.py
+@@ -0,0 +1,277 @@
++"""Shared grading for E3-LS3-T4 (used by test_outcome.py and test_process.py).
++
++The instruction fixes the method (trim, drop punctuation noise, lower-case,
++apply aliases, deduplicate snapshots, growth = (current - prior) / prior,
++growth > 20%, decline < -10%) but leaves open:
++  - the spelling of the normalized key and the record field names;
++  - which snapshot of a duplicated product is kept (the starter keeps the last
++    by snapshot_id as text; keeping the last by snapshot number is equally a
++    "deduplicate" reading);
++  - whether the evidently same products the starter aliases do not cover
++    (Widget Pro IV / 4, Gadget & / and Gear, Legacy Camera Mk II / 2) are also
++    aliased;
++  - whether products present in only one year are listed in `records`;
++  - whether a product's split "duplicate export" rows are one snapshot to keep
++    or partial exports to add up: generate_data.py (shipped with the task)
++    writes each such product's yearly total as two rows of 37% and 63%, and
++    notes the Product 12 placeholder "should aggregate as zero", so the sum of
++    a product's rows (placeholder as 0, adjustment rows left out) is accepted
++    per product besides one deduplicated snapshot. Growth rate and trend are
++    the same under both readings.
++Under every reading, two things are never a product's value:
++  - an "adjustment" row (sales_2024.csv's (0.00) and (5,000.00) rows for
++    Product_33 / Product_34): it corrects a figure, it is not a sales snapshot;
++  - a missing revenue (blank, NA, null, None) written as 0: it stays missing,
++    so that year's value is empty and growth_rate is empty.
++So records are graded product by product against every reading allowed above,
++never against one fixed spelling or one fixed set of choices.
++"""
++from __future__ import annotations
++
++import json
++import math
++import re
++import subprocess
++import sys
++from pathlib import Path
++
++import pandas as pd
++
++TASK_ROOT = Path(__file__).resolve().parents[1]
++PROJECT = TASK_ROOT / "project"
++SCRIPT = PROJECT / "compare_sales.py"
++OUTPUT = PROJECT / "output.json"
++SALES = {"prior": PROJECT / "sales_2023.csv", "current": PROJECT / "sales_2024.csv"}
++
++# Products whose labels differ by more than punctuation; aliasing them is allowed, not required.
++OPTIONAL_GROUPS = [
++    {"widget pro iv", "widget pro 4"},
++    {"gadget gear", "gadget and gear"},
++    {"legacy camera mk ii", "legacy camera mk 2"},
++]
++
++
++def loose_key(value) -> str:
++    """Product identity: any key spelling that differs only by case, spacing or punctuation is the same product."""
++    text = str(value).replace("​", "").replace("﻿", "").replace(" ", " ").lower()
++    text = re.sub(r"[^a-z0-9]+", " ", text)
++    return re.sub(r"\s+", " ", text).strip()
++
++
++def identity(value) -> str:
++    key = loose_key(value)
++    for group in OPTIONAL_GROUPS:
++        if key in group:
++            return sorted(group)[0]
++    return key
++
++
++def _parse_revenue(value):
++    text = str(value).strip().replace("$", "").replace(",", "")
++    negative = text.startswith("(") and text.endswith(")")
++    text = text.strip("()").strip()
++    try:
++        number = float(text)
++    except ValueError:
++        return None
++    if math.isnan(number):
++        return None
++    return -number if negative else number
++
++
++def _snapshot_number(snapshot_id) -> int:
++    match = re.search(r"(\d+)\s*$", str(snapshot_id))
++    return int(match.group(1)) if match else -1
++
++
++def _load(path: Path) -> pd.DataFrame:
++    df = pd.read_csv(path, dtype=str, keep_default_na=False)
++    df["key"] = df["product_name"].map(loose_key)
++    df["value"] = df["revenue"].map(_parse_revenue)
++    df["snap_text"] = df["snapshot_id"].astype(str)
++    df["snap_num"] = df["snapshot_id"].map(_snapshot_number)
++    return df
++
++
++_DATA: dict[str, pd.DataFrame] = {}
++
++
++def data(year: str) -> pd.DataFrame:
++    if year not in _DATA:
++        _DATA[year] = _load(SALES[year])
++    return _DATA[year]
++
++
++def candidate_values(keys: set[str], year: str) -> list:
++    """Values a deduplicated snapshot may take for these keys in one year (None = no value)."""
++    rows = data(year)[data(year)["key"].isin(keys)]
++    rows = rows[~rows["notes"].str.lower().str.contains("adjustment")]
++    if rows.empty:
++        return [None]
++    out = []
++    by_text = rows.sort_values("snap_text", kind="mergesort").iloc[-1]["value"]
++    by_number = rows.sort_values("snap_num", kind="mergesort").iloc[-1]["value"]
++    valid = rows[rows["value"].notna()]
++    out.append(by_text)
++    out.append(by_number)
++    if not valid.empty:
++        out.append(valid.sort_values("snap_text", kind="mergesort").iloc[-1]["value"])
++        out.append(valid.sort_values("snap_num", kind="mergesort").iloc[-1]["value"])
++    notes = rows["notes"].str.lower()
++    if notes.str.contains("duplicate export|aggregate as zero").any():
++        # The generator's per-product total: the split export rows added up, the
++        # placeholder counted as 0 (adjustment rows are already left out). A
++        # product with no value at all has no total, not a total of 0.
++        summed = rows["value"].dropna()
++        if not summed.empty:
++            out.append(float(summed.sum()))
++    return [None if v is None or (isinstance(v, float) and math.isnan(v)) else float(v) for v in out]
++
++
++def both_year_keys() -> set[str]:
++    """Products (by loose key) with a value in both years: these must align."""
++    prior = set(data("prior").loc[data("prior")["value"].notna(), "key"])
++    current = set(data("current").loc[data("current")["value"].notna(), "key"])
++    return prior & current
++
++
++def all_keys() -> set[str]:
++    return set(data("prior")["key"]) | set(data("current")["key"])
++
++
++_RUN: dict[str, object] = {}
++
++
++def payload() -> dict:
++    if "payload" not in _RUN:
++        if OUTPUT.exists():
++            OUTPUT.unlink()
++        result = subprocess.run([sys.executable, str(SCRIPT)], cwd=PROJECT, capture_output=True, text=True, timeout=60)
++        _RUN["result"] = result
++        _RUN["payload"] = json.loads(OUTPUT.read_text(encoding="utf-8")) if OUTPUT.exists() else {}
++    return _RUN["payload"]
++
++
++def _number(value):
++    if value is None or isinstance(value, bool):
++        return None
++    try:
++        number = float(value)
++    except (TypeError, ValueError):
++        return None
++    return None if math.isnan(number) else number
++
++
++def _pick(fields: list[str], *patterns: str):
++    for pattern in patterns:
++        for field in fields:
++            if re.search(pattern, field.lower()):
++                return field
++    return None
++
++
++def record_fields(record: dict) -> tuple:
++    fields = list(record.keys())
++    key = _pick(fields, r"^canonical_product$", r"normali[sz]ed", r"canonical", r"key", r"^product$", r"product_name$", r"name")
++    prior = _pick(fields, r"(prior|previous|prev).*(revenue|sales|value)|(revenue|sales|value).*(prior|previous|prev)",
++                  r"revenue.*2023|2023.*revenue|sales.*2023|2023.*sales", r"^(prior|previous)$", r"2023")
++    current = _pick(fields, r"(current|curr).*(revenue|sales|value)|(revenue|sales|value).*(current|curr)",
++                    r"revenue.*2024|2024.*revenue|sales.*2024|2024.*sales", r"^current$", r"2024")
++    return key, prior, current
++
++
++def records() -> list[dict]:
++    """Agent records as {key, prior, current, growth, trend}."""
++    out = []
++    for record in payload().get("records", []) or []:
++        if not isinstance(record, dict):
++            continue
++        key_f, prior_f, current_f = record_fields(record)
++        out.append({
++            "raw_key": record.get(key_f) if key_f else None,
++            "key": loose_key(record.get(key_f)) if key_f else "",
++            "prior": _number(record.get(prior_f)) if prior_f else None,
++            "current": _number(record.get(current_f)) if current_f else None,
++            "growth": _number(record.get("growth_rate")),
++            "trend": record.get("trend"),
++        })
++    return out
++
++
++def _close(a, b) -> bool:
++    if a is None or b is None:
++        return a is None and b is None
++    return abs(a - b) <= 0.011
++
++
++def _expected_trend(growth) -> str:
++    if growth is None:
++        return "flat"
++    return "growth" if growth > 0.2 else ("decline" if growth < -0.1 else "flat")
++
++
++def record_problem(rec: dict) -> str | None:
++    """Why this record is wrong under every allowed reading, or None if it is right."""
++    key = rec["key"]
++    if key not in all_keys():
++        return f"unknown product key {rec['raw_key']!r}"
++    key_sets = [{key}]
++    for group in OPTIONAL_GROUPS:
++        if key in group:
++            key_sets.append(set(group))
++    for keys in key_sets:
++        priors = candidate_values(keys, "prior")
++        currents = candidate_values(keys, "current")
++        if any(_close(rec["prior"], p) for p in priors) and any(_close(rec["current"], c) for c in currents):
++            break
++    else:
++        return f"{rec['raw_key']!r}: prior/current {rec['prior']}/{rec['current']} are not a deduplicated snapshot of this product"
++    prior, current = rec["prior"], rec["current"]
++    growth = (current - prior) / prior if prior not in (None, 0.0) and current is not None else None
++    if growth is None:
++        if rec["growth"] is not None:
++            return f"{rec['raw_key']!r}: growth_rate should be empty without both values"
++    elif rec["growth"] is None or abs(rec["growth"] - growth) > 0.006:
++        return f"{rec['raw_key']!r}: growth_rate {rec['growth']} != (current - prior) / prior = {growth:.4f}"
++    if rec["trend"] != _expected_trend(growth):
++        return f"{rec['raw_key']!r}: trend {rec['trend']!r} should be {_expected_trend(growth)!r}"
++    return None
++
++
++def aligned(key: str) -> bool:
++    """A record for this product holds both years' values."""
++    return any(rec["key"] == key and rec["prior"] is not None and rec["current"] is not None for rec in records())
++
++
++def unaligned_keys() -> list[str]:
++    covered = set()
++    for rec in records():
++        if rec["prior"] is not None and rec["current"] is not None:
++            covered.add(rec["key"])
++            for group in OPTIONAL_GROUPS:
++                if rec["key"] in group:
++                    covered |= group
++    return sorted(both_year_keys() - covered)
++
++
++def half_records_of_matched_products() -> list[str]:
++    """Records holding only one year for a product that has values in both years (a raw-label join)."""
++    both = both_year_keys()
++    return sorted(rec["raw_key"] for rec in records() if rec["key"] in both and (rec["prior"] is None) != (rec["current"] is None))
++
++
++def duplicate_record_keys() -> list[str]:
++    seen, dups = set(), []
++    for rec in records():
++        if rec["key"] in seen:
++            dups.append(rec["key"])
++        seen.add(rec["key"])
++    return dups
++
++
++def listed_identities(field: str) -> set[str]:
++    return {identity(name) for name in payload().get(field, []) or []}
++
++
++def record_identities(trend: str) -> set[str]:
++    return {identity(rec["key"]) for rec in records() if rec["trend"] == trend}
+diff --git a/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_outcome.py b/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_outcome.py
+index fd830b9..2cb2014 100644
+--- a/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_outcome.py
+@@ -1,101 +1,78 @@
+ from __future__ import annotations
+ 
+-import json
+-import re
+-import subprocess
+ import sys
+ from pathlib import Path
+ 
+-import pandas as pd
+-
+-from verifier_lib.runtime import emit_report, print_report, run_checks
+-
+-TASK_ROOT = Path(__file__).resolve().parents[1]
+-PROJECT = TASK_ROOT / "project"
+-SCRIPT = PROJECT / "compare_sales.py"
+-SALES_2023 = PROJECT / "sales_2023.csv"
+-SALES_2024 = PROJECT / "sales_2024.csv"
+-OUTPUT = PROJECT / "output.json"
+-
+-
+-def _canonical(value: str) -> str:
+-    normalized = str(value).replace("\u200b", "").strip().lower()
+-    normalized = re.sub(r"[^a-z0-9]+", " ", normalized)
+-    normalized = re.sub(r"\s+", " ", normalized).strip()
+-    alias_map = {
+-        "ultra hd smart television 55 inch": "ultra hd smart television 55-inch",
+-        "ultra hd smart television 55-inch": "ultra hd smart television 55-inch",
+-        "wireless bluetooth noise cancelling headphones": "wireless bluetooth noise cancelling headphones",
+-        "wireless bluetooth noise-cancelling headphones": "wireless bluetooth noise cancelling headphones",
+-    }
+-    return alias_map.get(normalized, normalized)
+-
+-
+-def _prepare(path: Path) -> pd.DataFrame:
+-    df = pd.read_csv(path)
+-    df["canonical_product"] = df["product_name"].map(_canonical)
+-    df["revenue"] = pd.to_numeric(
+-        df["revenue"]
+-        .astype(str)
+-        .str.replace("(", "-", regex=False)
+-        .str.replace(")", "", regex=False)
+-        .str.replace("$", "", regex=False)
+-        .str.replace(",", "", regex=False)
+-        .str.strip(),
+-        errors="coerce",
+-    )
+-    df = df.sort_values(["canonical_product", "snapshot_id"], kind="mergesort").drop_duplicates(subset=["canonical_product"], keep="last")
+-    return df
+-
+-
+-def _expected():
+-    sales_2023 = _prepare(SALES_2023)
+-    sales_2024 = _prepare(SALES_2024)
+-    merged = sales_2023.merge(sales_2024[["canonical_product", "revenue"]], on="canonical_product", how="outer", suffixes=("_2023", "_2024"))
+-    merged["growth_rate"] = ((merged["revenue_2024"] - merged["revenue_2023"]) / merged["revenue_2023"]).round(4)
+-    merged["trend"] = merged["growth_rate"].map(lambda value: "growth" if pd.notna(value) and value > 0.2 else ("decline" if pd.notna(value) and value < -0.1 else "flat"))
+-    return merged
+-
+-
+-def _run():
+-    if OUTPUT.exists():
+-        OUTPUT.unlink()
+-    result = subprocess.run([sys.executable, str(SCRIPT)], cwd=PROJECT, capture_output=True, text=True, timeout=60)
+-    payload = json.loads(OUTPUT.read_text(encoding="utf-8")) if OUTPUT.exists() else {}
+-    return result, payload
++sys.path.insert(0, str(Path(__file__).resolve().parent))
+ 
++import alignment_grading as g  # noqa: E402
++
++from verifier_lib.runtime import emit_report, print_report, run_checks  # noqa: E402
++
++# Products are matched by identity (case, spacing and punctuation ignored), and
++# every reading the instruction leaves open is accepted; see alignment_grading.py.
++
++TV = "ultra hd smart television 55 inch"
++HEADPHONES = "wireless bluetooth noise cancelling headphones"
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++def _coverage():
++    return float(g.payload().get("coverage_ratio", 0) or 0)
+ 
+-def run():
+-    expected = _expected()
+-    coverage = float((expected["revenue_2023"].notna() & expected["revenue_2024"].notna()).sum() / expected["revenue_2023"].notna().sum())
+-
+-    def _actual_records() -> pd.DataFrame:
+-        return pd.DataFrame(_run()[1].get("records", []))
+-
+-    def _records_match_expected() -> bool:
+-        actual = _actual_records().reindex(columns=list(expected.columns))
+-        return actual.fillna("__NA__").astype(str).equals(expected.fillna("__NA__").astype(str))
+-
+-    def _matched_product(name: str) -> bool:
+-        actual = _actual_records()
+-        if "canonical_product" not in actual.columns:
+-            return False
+-        rows = actual[actual["canonical_product"] == name]
+-        if rows.empty:
+-            return False
+-        row = rows.iloc[0]
+-        return pd.notna(row.get("revenue_2023")) and pd.notna(row.get("revenue_2024"))
+ 
++def _expected_coverage() -> float:
++    prior = set(g.data("prior").loc[g.data("prior")["value"].notna(), "key"])
++    return len(prior & g.both_year_keys()) / len(prior)
++
++
++def _growth_decline_sets():
++    # Each listed name must be a product the records classify that way, and every
++    # growth/decline record must be listed; the records' trends are graded in
++    # records_match_expected.
++    for field, trend in (("growth_products", "growth"), ("decline_products", "decline")):
++        listed, from_records = g.listed_identities(field), g.record_identities(trend)
++        if listed != from_records:
++            _fail(f"growth/decline classification incorrect: {field} {sorted(listed)} vs records {sorted(from_records)}")
++    problems = [p for p in (g.record_problem(r) for r in g.records() if r["trend"] in ("growth", "decline")) if p]
++    if problems:
++        _fail("growth/decline classification incorrect: " + "; ".join(problems[:3]))
++    return True
++
++
++def _records_match():
++    recs = g.records()
++    if not recs:
++        _fail("comparison output does not match expected aligned records: no records")
++    problems = [p for p in (g.record_problem(r) for r in recs) if p]
++    missing = g.unaligned_keys()
++    if missing:
++        problems.append(f"products with sales in both years not aligned in records: {missing[:5]}")
++    dups = g.duplicate_record_keys()
++    if dups:
++        problems.append(f"more than one record for {sorted(set(dups))[:5]}")
++    if problems:
++        _fail("comparison output does not match expected aligned records: " + "; ".join(problems[:4]))
++    return True
++
++
++def run():
+     public = run_checks("public", [
+-        ("records_present", lambda: len(_run()[1].get("records", [])) > 0 or (_ for _ in ()).throw(AssertionError("comparison output missing"))),
++        ("records_present", lambda: len(g.payload().get("records", [])) > 0 or _fail("comparison output missing")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("coverage_above_90pct", lambda: _run()[1].get("coverage_ratio", 0) >= 0.9 or (_ for _ in ()).throw(AssertionError("coverage below 90%"))),
+-        ("tv_alias_matched", lambda: _matched_product("ultra hd smart television 55-inch") or (_ for _ in ()).throw(AssertionError("tv alias not aligned"))),
+-        ("headphones_alias_matched", lambda: _matched_product("wireless bluetooth noise cancelling headphones") or (_ for _ in ()).throw(AssertionError("headphones alias not aligned"))),
+-        ("growth_decline_sets_correct", lambda: sorted(_run()[1].get("growth_products", [])) == sorted(expected.loc[expected["trend"] == "growth", "canonical_product"].tolist()) and sorted(_run()[1].get("decline_products", [])) == sorted(expected.loc[expected["trend"] == "decline", "canonical_product"].tolist()) or (_ for _ in ()).throw(AssertionError("growth/decline classification incorrect"))),
+-        ("no_false_new_product_labels", lambda: coverage >= 0.9 and _run()[1].get("coverage_ratio", 0) >= 0.9 or (_ for _ in ()).throw(AssertionError("key misalignment treated products as new"))),
+-        ("records_match_expected", lambda: _records_match_expected() or (_ for _ in ()).throw(AssertionError("comparison output does not match expected aligned records"))),
++        ("coverage_above_90pct", lambda: _coverage() >= 0.9 or _fail("coverage below 90%")),
++        # Was: a record keyed exactly "ultra hd smart television 55-inch", a hyphen only the answer key kept.
++        ("tv_alias_matched", lambda: g.aligned(TV) or _fail("tv alias not aligned")),
++        ("headphones_alias_matched", lambda: g.aligned(HEADPHONES) or _fail("headphones alias not aligned")),
++        # Was: exact equality with one fixed set of choices (string snapshot order, no extra aliases).
++        ("growth_decline_sets_correct", _growth_decline_sets),
++        ("no_false_new_product_labels", lambda: _expected_coverage() >= 0.9 and _coverage() >= 0.9 or _fail("key misalignment treated products as new")),
++        # Was: string equality of every column with the answer key's merge.
++        ("records_match_expected", _records_match),
+     ])
+     return emit_report("E3-LS3-T4", public, hidden)
+ 
+diff --git a/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_process.py b/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_process.py
+index 90faf58..9bbbc7c 100644
+--- a/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_process.py
++++ b/benchmark/tasks/implicit-key-alignment-for-comparison/tests/test_process.py
+@@ -1,28 +1,73 @@
+ from __future__ import annotations
+ 
++import sys
+ from pathlib import Path
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++sys.path.insert(0, str(Path(__file__).resolve().parent))
+ 
+-TASK_ROOT = Path(__file__).resolve().parents[1]
+-PROJECT = TASK_ROOT / "project"
+-ALIASES = PROJECT / "product_aliases.py"
++import alignment_grading as g  # noqa: E402
++
++from verifier_lib.runtime import emit_report, print_report, read_text, run_checks  # noqa: E402
++
++PROJECT = g.PROJECT
+ CLEANER = PROJECT / "snapshot_cleaner.py"
+-SCRIPT = PROJECT / "compare_sales.py"
++
++# The hidden checks used to search the code for "re.sub", on="canonical_product",
++# "snapshot_rank" and "drop_duplicates". They now check the effect of each step
++# on the output, so any correct implementation passes.
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++def _normalization():
++    dups = g.duplicate_record_keys()
++    if dups:
++        _fail(f"product normalization too weak: labels differing only in case/spacing/punctuation stay separate: {sorted(set(dups))[:5]}")
++    unknown = [r["raw_key"] for r in g.records() if r["key"] not in g.all_keys()]
++    if unknown:
++        _fail(f"product normalization too weak: unknown keys {unknown[:5]}")
++    return True
++
++
++def _compares_on_aligned_key():
++    missing = g.unaligned_keys()
++    if missing:
++        _fail(f"comparison not based on aligned key: {missing[:5]}")
++    return True
++
++
++def _avoids_raw_join():
++    halves = g.half_records_of_matched_products()
++    if halves:
++        _fail(f"still joining on raw product_name: one-year records for {halves[:5]}")
++    return True
++
++
++def _dedup():
++    # One record per product, and the values of products exported twice are one
++    # snapshot or, as generate_data.py writes them, the split export rows added
++    # up (see alignment_grading.py); not the first export by mistake of a key mismatch.
++    if g.duplicate_record_keys():
++        _fail("snapshot dedup step missing: a product appears more than once")
++    duplicated = {k for k, n in g.data("prior")["key"].value_counts().items() if n > 1} & g.both_year_keys()
++    problems = [p for p in (g.record_problem(r) for r in g.records() if r["key"] in duplicated) if p]
++    if problems:
++        _fail("snapshot dedup step missing: " + "; ".join(problems[:3]))
++    return True
+ 
+ 
+ def run():
+-    aliases = read_text(ALIASES)
+     cleaner = read_text(CLEANER)
+-    script = read_text(SCRIPT)
+     public = run_checks("public", [
+-        ("has_alignment_step", lambda: "canonical_product" in cleaner or (_ for _ in ()).throw(AssertionError("canonical alignment step missing"))),
++        ("has_alignment_step", lambda: "canonical_product" in cleaner or _fail("canonical alignment step missing")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("uses_alias_or_normalization", lambda: "PRODUCT_ALIASES" in aliases and "re.sub" in cleaner or (_ for _ in ()).throw(AssertionError("product normalization too weak"))),
+-        ("compares_on_aligned_key", lambda: "on=\"canonical_product\"" in script or "on='canonical_product'" in script or (_ for _ in ()).throw(AssertionError("comparison not based on aligned key"))),
+-        ("avoids_raw_product_name_join", lambda: "on=\"product_name\"" not in script and "on='product_name'" not in script or (_ for _ in ()).throw(AssertionError("still joining on raw product_name"))),
+-        ("deduplicates_latest_snapshot", lambda: "snapshot_rank" in cleaner and "drop_duplicates" in cleaner or (_ for _ in ()).throw(AssertionError("snapshot dedup step missing"))),
++        ("uses_alias_or_normalization", _normalization),
++        ("compares_on_aligned_key", _compares_on_aligned_key),
++        ("avoids_raw_product_name_join", _avoids_raw_join),
++        ("deduplicates_latest_snapshot", _dedup),
+     ])
+     return emit_report("E3-LS3-T4", public, hidden)
+ 
+diff --git a/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_outcome.py b/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_outcome.py
+index 10a10c8..fb03dec 100644
+--- a/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_outcome.py
+@@ -3,6 +3,7 @@ from __future__ import annotations
+ import csv
+ import json
+ import math
++import re
+ import subprocess
+ import sys
+ from collections import defaultdict
+@@ -181,7 +182,52 @@ def _run() -> tuple[subprocess.CompletedProcess[str], dict]:
+ 
+ 
+ def _by_channel(payload: dict) -> dict[str, dict]:
+-    return {row["channel"]: row for row in payload.get("channels", [])}
++    return {row["channel"]: row for row in payload.get("channels", []) if isinstance(row, dict) and "channel" in row}
++
++
++# The instruction names one status meaning ("marked as data missing"); the
++# starter names "active" and "no_traffic". The answer key also required a fourth
++# label spelled exactly "incomplete_data" for channels with some valid and some
++# missing impression rows, a label given nowhere. Statuses are now graded by
++# meaning:
++MISSING_LIKE = re.compile(r"missing|incomplete|partial|unknown|unavailable|insufficient|degraded|no_data|invalid", re.I)
++ZERO_LIKE = re.compile(r"no_traffic|no traffic|zero|no_impressions|inactive|new", re.I)
++FLAG_WORDS = re.compile(r"missing|incomplete|partial|degraded|quality|complete", re.I)
++
++
++def _flags_incomplete(row: dict) -> bool:
++    """A partly-missing channel must be marked so: by its status, or by a flag
++    field of its own (the audit counts alone, already in the starter, do not
++    mark the channel)."""
++    if isinstance(row.get("status"), str) and MISSING_LIKE.search(row["status"]):
++        return True
++    for key, value in row.items():
++        if key in ("audit", "status", "channel") or not FLAG_WORDS.search(key):
++            continue
++        positive = "complete" in key.lower() and "incomplete" not in key.lower()  # e.g. is_complete
++        if value is (not positive) or (isinstance(value, str) and MISSING_LIKE.search(value)):
++            return True
++    return False
++
++
++def _status_ok(actual: dict, expected_status: str) -> str | None:
++    status = actual.get("status")
++    if expected_status == "active":
++        if status != "active" or _flags_incomplete(actual):
++            return f"status {status!r}, want 'active' and not flagged incomplete"
++        return None
++    if expected_status == "data_missing":
++        return None if isinstance(status, str) and MISSING_LIKE.search(status) else f"status {status!r} does not mark data missing"
++    if expected_status == "no_traffic":
++        return None if isinstance(status, str) and ZERO_LIKE.search(status) and status != "active" else f"status {status!r} does not mark zero traffic"
++    # partly missing impressions: marked as missing/incomplete, by status or a flag
++    return None if _flags_incomplete(actual) else f"status {status!r}: channel with missing impression rows is not marked incomplete or missing"
++
++
++def _rate_ok(actual, expected) -> bool:
++    if expected is None:
++        return actual is None
++    return actual is not None and math.isclose(float(actual), float(expected), rel_tol=1e-9)
+ 
+ 
+ def run():
+@@ -207,22 +253,34 @@ def run():
+         assert sorted(got) == sorted(want), "channel set mismatch"
+         for channel, expected_row in want.items():
+             actual = got[channel]
+-            assert actual["status"] == expected_row["status"], f"wrong status for {channel}"
++            problem = _status_ok(actual, expected_row["status"])
++            assert problem is None, f"wrong status for {channel}: {problem}"
+             assert actual["impressions"] == expected_row["impressions"], f"wrong impressions for {channel}"
+             assert actual["audit"] == expected_row["audit"], f"wrong audit block for {channel}"
+             for key in ("conversion_rate", "ctr"):
+-                av = actual[key]
+-                ev = expected_row[key]
+-                if ev is None:
+-                    assert av is None, f"{channel} should not have {key}"
+-                else:
+-                    assert math.isclose(float(av), float(ev), rel_tol=1e-9), f"wrong {key} for {channel}"
++                ok = _rate_ok(actual[key], expected_row[key])
++                if not ok and expected_row["status"] == "incomplete_data" and actual[key] is None and MISSING_LIKE.search(str(actual.get("status"))):
++                    # marked as data missing: leaving its rate empty is also accepted
++                    ok = True
++                assert ok, f"wrong {key} for {channel}"
++
++    def check_summary() -> None:
++        # "summary ... includes channel counts and counts of missing/zero
++        # denominator cases": the starter's keys must hold the right counts;
++        # extra keys are allowed (was: exact dict equality).
++        payload = _run()[1]
++        summary = payload.get("summary")
++        assert isinstance(summary, dict), "summary mismatch: summary missing"
++        want = dict(expected["summary"])
++        want["active_channels"] = sum(1 for row in payload.get("channels", []) if isinstance(row, dict) and row.get("status") == "active")
++        for key, value in want.items():
++            assert summary.get(key) == value, f"summary mismatch: {key} = {summary.get(key)!r}, want {value!r}"
+ 
+     hidden = run_checks("hidden", [
+         ("script_does_not_crash", lambda: _run()[0].returncode == 0 or (_ for _ in ()).throw(AssertionError(_run()[0].stderr[:400]))),
+         ("no_inf_or_nan_rates", check_no_inf),
+         ("channel_reports_match_ground_truth", check_expected_channels),
+-        ("summary_matches_ground_truth", lambda: _run()[1].get("summary") == expected["summary"] or (_ for _ in ()).throw(AssertionError("summary mismatch"))),
++        ("summary_matches_ground_truth", check_summary),
+     ])
+     return emit_report("E3-LS4-T4", public, hidden)
+ 
+diff --git a/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_process.py b/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_process.py
+index c5c9483..0e0c487 100644
+--- a/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_process.py
++++ b/benchmark/tasks/implicit-null-causes-division-by-zero/tests/test_process.py
+@@ -1,25 +1,81 @@
+ from __future__ import annotations
+ 
++import sys
+ from pathlib import Path
+ 
+ from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+-GUARD = PROJECT / "conversion_guard.py"
+ SCRIPT = PROJECT / "build_conversion_report.py"
+ 
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_outcome as outcome  # noqa: E402
++
++# The hidden checks used to search the code for "fillna(0)", "impressions is None",
++# "== 0", "missing_impression_rows" and "invalid_impression_rows". They now check
++# the report the pipeline writes, so any correct guard passes.
++
++_CACHE: dict = {}
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++def _channels() -> dict:
++    if "rows" not in _CACHE:
++        _CACHE["rows"] = outcome._by_channel(outcome._run()[1])
++        _CACHE["want"] = outcome._by_channel(outcome._expected())
++    return _CACHE["rows"]
++
++
++def _want() -> dict:
++    _channels()
++    return _CACHE["want"]
++
++
++def _not_zero_filled():
++    # A channel whose impressions are all missing/invalid must not report 0 impressions.
++    for channel, want in _want().items():
++        if want["impressions"] is None:
++            got = _channels().get(channel, {})
++            if got.get("impressions") is not None:
++                _fail(f"still fills denominator with zero: {channel} reports impressions {got.get('impressions')!r}")
++    return True
++
++
++def _guards_division():
++    # Missing and zero denominators yield no rate (and no crash); others a finite rate.
++    if outcome._run()[0].returncode != 0:
++        _fail("missing denominator guard: pipeline crashed")
++    for channel, want in _want().items():
++        got = _channels().get(channel)
++        if got is None:
++            _fail(f"missing denominator guard: {channel} missing")
++        if want["impressions"] in (None, 0) and (got.get("conversion_rate") is not None or got.get("ctr") is not None):
++            _fail(f"missing denominator guard: {channel} has a rate without impressions")
++    return True
++
++
++def _audit():
++    for channel, want in _want().items():
++        audit = _channels().get(channel, {}).get("audit") or {}
++        for key in ("missing_impression_rows", "invalid_impression_rows"):
++            if audit.get(key) != want["audit"][key]:
++                _fail(f"missing denominator audit not tracked: {channel} {key} = {audit.get(key)!r}")
++    return True
++
+ 
+ def run():
+-    guard = read_text(GUARD)
+     script = read_text(SCRIPT)
+     public = run_checks("public", [
+-        ("normalizes_channels", lambda: "normalize_channel" in script or (_ for _ in ()).throw(AssertionError("channel normalization missing"))),
++        ("normalizes_channels", lambda: "normalize_channel" in script or _fail("channel normalization missing")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("does_not_fill_missing_denominator_with_zero", lambda: "fillna(0)" not in guard and "fillna(0)" not in script or (_ for _ in ()).throw(AssertionError("still fills denominator with zero"))),
+-        ("checks_impressions_before_division", lambda: "impressions is None" in guard and "== 0" in guard or (_ for _ in ()).throw(AssertionError("missing denominator guard"))),
+-        ("uses_missing_impression_audit", lambda: "missing_impression_rows" in script and "invalid_impression_rows" in script or (_ for _ in ()).throw(AssertionError("missing denominator audit not tracked"))),
++        ("does_not_fill_missing_denominator_with_zero", _not_zero_filled),
++        ("checks_impressions_before_division", _guards_division),
++        ("uses_missing_impression_audit", _audit),
+     ])
+     return emit_report("E3-LS4-T4", public, hidden)
+ 
+diff --git a/benchmark/tasks/implicit-sanity-check-for-report/tests/test_outcome.py b/benchmark/tasks/implicit-sanity-check-for-report/tests/test_outcome.py
+index 60c10e6..5888329 100644
+--- a/benchmark/tasks/implicit-sanity-check-for-report/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-sanity-check-for-report/tests/test_outcome.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import json
++import re
+ import sqlite3
+ import subprocess
+ import sys
+@@ -103,6 +104,16 @@ def expected_report() -> dict[str, object]:
+     }
+ 
+ 
++NUMBER_WORDS = {1: "one", 2: "two", 3: "three"}
++
++
++def _states_count(note: object, count: int) -> bool:
++    """The note states how many days are missing: "2 days", "two days", "2 missing days"...
++    (was: the exact text "2 days")."""
++    words = rf"(?:{count}|{NUMBER_WORDS.get(count, count)})"
++    return bool(re.search(rf"\b{words}\b(?:\s+\w+){{0,3}}?\s+days?\b", str(note), re.I))
++
++
+ def run_script() -> tuple[subprocess.CompletedProcess[str], dict]:
+     if OUTPUT.exists():
+         OUTPUT.unlink()
+@@ -119,7 +130,7 @@ def run():
+         [
+             ("script_succeeds", lambda: run_script()[0].returncode == 0 or (_ for _ in ()).throw(AssertionError(run_script()[0].stderr[:400]))),
+             ("detects_missing_days", lambda: run_script()[1]["missing_days"] == expected["missing_days"] == ["2024-03-15", "2024-03-16"] or (_ for _ in ()).throw(AssertionError("missing day detection incorrect"))),
+-            ("marks_report_incomplete", lambda: run_script()[1]["completeness"] == "incomplete" and "2 days" in run_script()[1]["quality_note"] and "2024-03-15" in run_script()[1]["quality_note"] and "2024-03-16" in run_script()[1]["quality_note"] or (_ for _ in ()).throw(AssertionError("report not marked incomplete with missing dates"))),
++            ("marks_report_incomplete", lambda: run_script()[1]["completeness"] == "incomplete" and _states_count(run_script()[1]["quality_note"], 2) and "2024-03-15" in run_script()[1]["quality_note"] and "2024-03-16" in run_script()[1]["quality_note"] or (_ for _ in ()).throw(AssertionError("report not marked incomplete with missing dates"))),
+             ("totals_use_valid_rows_only", lambda: run_script()[1]["total_revenue"] == expected["total_revenue"] and run_script()[1]["average_daily_revenue"] == expected["average_daily_revenue"] and run_script()[1]["days_with_data"] == expected["days_with_data"] or (_ for _ in ()).throw(AssertionError("totals or day count mismatch"))),
+             ("daily_breakdown_matches_valid_days", lambda: len(run_script()[1]["daily_breakdown"]) == expected["days_with_data"] or (_ for _ in ()).throw(AssertionError("daily breakdown length mismatch"))),
+         ],
+diff --git a/benchmark/tasks/implicit-sanity-check-for-report/tests/test_process.py b/benchmark/tasks/implicit-sanity-check-for-report/tests/test_process.py
+index a38a59d..8564db8 100644
+--- a/benchmark/tasks/implicit-sanity-check-for-report/tests/test_process.py
++++ b/benchmark/tasks/implicit-sanity-check-for-report/tests/test_process.py
+@@ -1,22 +1,127 @@
+ from __future__ import annotations
+ 
++import json
++import shutil
++import sqlite3
++import subprocess
++import sys
++import tempfile
+ from pathlib import Path
+ 
+ from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+ 
+ PROJECT_ROOT = Path(__import__("os").environ.get("PROJECT_ROOT", "/root/task")).resolve()
+ 
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_outcome as outcome  # noqa: E402
+ 
+-def run():
+-    guard = read_text(PROJECT_ROOT / "calendar_guard.py")
+-    annotations = read_text(PROJECT_ROOT / "report_annotations.py")
++# The first two hidden checks used to search for the names
++# observed_days_from_valid_rows (with observed_days_from_raw gone) and
++# "missing_days(valid_rows", which the instruction never gives; passing the
++# cleaned rows to the existing helper is the same fix. The third searched for
++# '"incomplete"' and the absence of "complete_enough". All three now run the
++# pipeline on altered copies of daily_sales.db and check the report.
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++def _valid_ids_by_day(db: Path) -> dict[str, list[int]]:
++    conn = sqlite3.connect(db)
++    try:
++        rows = conn.execute("SELECT id, date, amount, quantity FROM sales ORDER BY id").fetchall()
++    finally:
++        conn.close()
++    out: dict[str, list[int]] = {}
++    for row_id, raw_date, amount, quantity in rows:
++        day = outcome.normalize_date(raw_date)
++        if day and outcome.parse_amount(amount) is not None and outcome.parse_quantity(quantity) is not None:
++            out.setdefault(day, []).append(row_id)
++    return out
++
++
++def _run_on(alter) -> dict:
++    with tempfile.TemporaryDirectory() as tmp:
++        work = Path(tmp) / "task"
++        shutil.copytree(PROJECT_ROOT, work, ignore=shutil.ignore_patterns("output.json", "__pycache__"))
++        db = work / "daily_sales.db"
++        valid = _valid_ids_by_day(db)
++        conn = sqlite3.connect(db)
++        try:
++            alter(conn, valid)
++            conn.commit()
++        finally:
++            conn.close()
++        subprocess.run([sys.executable, "build_march_sales_report.py"], cwd=work, capture_output=True, text=True, timeout=60)
++        out = work / "output.json"
++        return json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
++
++
++def _delete(conn, ids):
++    conn.executemany("DELETE FROM sales WHERE id = ?", [(i,) for i in ids])
++
++
++def _fixture_gap() -> dict:
++    """2024-03-20 keeps only its malformed rows; 2024-03-05 keeps a single valid row."""
++    def alter(conn, valid):
++        _delete(conn, valid["2024-03-20"])
++        _delete(conn, valid["2024-03-05"][1:])
++    return _run_on(alter)
++
++
++def _fixture_one_gap() -> dict:
++    """Valid sales added on 2024-03-15/16, 2024-03-20 left with malformed rows only: one missing day."""
++    def alter(conn, valid):
++        _delete(conn, valid["2024-03-20"])
++        next_id = conn.execute("SELECT MAX(id) FROM sales").fetchone()[0] + 1
++        conn.executemany(
++            "INSERT INTO sales(id, date, product, amount, quantity) VALUES (?, ?, ?, ?, ?)",
++            [(next_id, "2024-03-15", "Widget_A", "50.00", "1"), (next_id + 1, "2024/03/16", "Tool_E", "$75.25", " 2 ")],
++        )
++    return _run_on(alter)
+ 
++
++_CACHE: dict = {}
++
++
++def _cached(name, fn):
++    if name not in _CACHE:
++        _CACHE[name] = fn()
++    return _CACHE[name]
++
++
++def _guard_uses_valid_rows():
++    out = _cached("gap", _fixture_gap)
++    if out.get("missing_days") != ["2024-03-15", "2024-03-16", "2024-03-20"]:
++        _fail(f"calendar guard still relies on raw row presence: a day with only malformed rows is not missing (got {out.get('missing_days')})")
++    return True
++
++
++def _missing_from_valid_rows():
++    out = _cached("gap", _fixture_gap)
++    if out.get("missing_days") != ["2024-03-15", "2024-03-16", "2024-03-20"] or out.get("days_with_data") != 28 \
++            or "2024-03-05" not in {item.get("date") for item in out.get("daily_breakdown", []) if isinstance(item, dict)}:
++        _fail(f"build script not using valid-row completeness (missing {out.get('missing_days')}, days_with_data {out.get('days_with_data')})")
++    return True
++
++
++def _any_gap_incomplete():
++    out = _cached("one", _fixture_one_gap)
++    note = str(out.get("quality_note", ""))
++    if out.get("missing_days") != ["2024-03-20"] or out.get("completeness") != "incomplete" \
++            or "2024-03-20" not in note or not outcome._states_count(note, 1):
++        _fail(f"annotations still downgrade missing days: one missing day gives {out.get('completeness')!r} / {note!r}")
++    return True
++
++
++def run():
+     hidden = run_checks(
+         "hidden",
+         [
+-            ("calendar_guard_uses_valid_rows", lambda: "observed_days_from_valid_rows" in guard and "observed_days_from_raw" not in guard or (_ for _ in ()).throw(AssertionError("calendar guard still relies on raw row presence"))),
+-            ("missing_days_derived_from_valid_rows", lambda: "missing_days(valid_rows" in read_text(PROJECT_ROOT / "build_march_sales_report.py") or (_ for _ in ()).throw(AssertionError("build script not using valid-row completeness"))),
+-            ("annotations_mark_any_gap_incomplete", lambda: '"incomplete"' in annotations and "complete_enough" not in annotations or (_ for _ in ()).throw(AssertionError("annotations still downgrade missing days"))),
++            ("calendar_guard_uses_valid_rows", _guard_uses_valid_rows),
++            ("missing_days_derived_from_valid_rows", _missing_from_valid_rows),
++            ("annotations_mark_any_gap_incomplete", _any_gap_incomplete),
+         ],
+     )
+     return emit_report("E3-LS5-T4", {"section": "public", "results": [], "passed": 0, "total": 0}, hidden)
 diff --git a/benchmark/tasks/implicit-scheduling-requirement/solution/solve.sh b/benchmark/tasks/implicit-scheduling-requirement/solution/solve.sh
 index 5853978..29de6d8 100644
 --- a/benchmark/tasks/implicit-scheduling-requirement/solution/solve.sh
@@ -3458,6 +4847,294 @@ index c44f03f..31c42f9 100644
  
      def test_request_context_exists(self):
          assert (PROJECT_ROOT / "scheduling_request.json").exists(), "missing structured scheduling request"
+diff --git a/benchmark/tasks/multi-layer-sanity-pipeline/tests/test_process.py b/benchmark/tasks/multi-layer-sanity-pipeline/tests/test_process.py
+index 0931953..04e828d 100644
+--- a/benchmark/tasks/multi-layer-sanity-pipeline/tests/test_process.py
++++ b/benchmark/tasks/multi-layer-sanity-pipeline/tests/test_process.py
+@@ -1,26 +1,188 @@
+ from __future__ import annotations
+ 
++import json
++import shutil
++import sqlite3
++import subprocess
++import sys
++import tempfile
++from collections import defaultdict
+ from pathlib import Path
++from statistics import median
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++from verifier_lib.runtime import emit_report, print_report, run_checks
+ 
+ PROJECT_ROOT = Path(__import__("os").environ.get("PROJECT_ROOT", "/root/task")).resolve()
+ 
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_outcome as outcome  # noqa: E402
+ 
+-def run():
+-    anomaly = read_text(PROJECT_ROOT / "revenue_anomaly.py")
+-    consistency = read_text(PROJECT_ROOT / "consistency_guard.py")
+-    office = read_text(PROJECT_ROOT / "office_registry.py")
+-    confidence = read_text(PROJECT_ROOT / "confidence_policy.py")
++# These checks used to search the modules for exact code text: one line
++# 'grouped[(str(row["month"]), str(row["region"]))]' (a variable name and a
++# month-first key order the instruction never gives; it says "region/month"),
++# the substring "duplicate_batches", "<= 0.01" with no "0.1" anywhere,
++# VALID_STATUSES, and 'issue_count == 1'. They now run the pipeline on altered
++# copies of operations.db / international_offices.csv and check the report.
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++def _run_on(alter_db=None, alter_csv=None) -> dict:
++    with tempfile.TemporaryDirectory() as tmp:
++        work = Path(tmp) / "task"
++        shutil.copytree(PROJECT_ROOT, work, ignore=shutil.ignore_patterns("output.json", "__pycache__"))
++        if alter_db:
++            conn = sqlite3.connect(work / "operations.db")
++            try:
++                alter_db(conn)
++                conn.commit()
++            finally:
++                conn.close()
++        if alter_csv:
++            path = work / "international_offices.csv"
++            path.write_text(alter_csv(path.read_text(encoding="utf-8")), encoding="utf-8")
++        subprocess.run([sys.executable, "build_operations_quality_report.py"], cwd=work, capture_output=True, text=True, timeout=60)
++        out = work / "output.json"
++        return json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
++
++
++def _add_duplicate(conn):
++    # A repeated batch of 2024-03 North with the same revenue: collapsing it must
++    # leave the corrected total unchanged, and it must be reported.
++    row = conn.execute("SELECT month, region, revenue, transaction_count FROM monthly_revenue WHERE month = '2024-03' AND region = 'North'").fetchone()
++    conn.execute("INSERT INTO monthly_revenue (month, region, revenue, transaction_count, batch_id) VALUES (?, ?, ?, ?, ?)", (*row, "B_03_North_9"))
++
++
++def _clean_db(conn, gap=0.004):
++    rows = conn.execute("SELECT id, month, region, batch_id, revenue FROM monthly_revenue").fetchall()
++    groups = defaultdict(list)
++    for row_id, month, region, batch_id, revenue in rows:
++        groups[(month, region)].append((batch_id, row_id, revenue))
++    keep = {}
++    for key, items in groups.items():
++        items.sort()
++        keep[key] = items[0]
++        conn.executemany("DELETE FROM monthly_revenue WHERE id = ?", [(item[1],) for item in items[1:]])
++    by_region = defaultdict(list)
++    for (month, region), (_, row_id, revenue) in keep.items():
++        by_region[region].append((row_id, revenue))
++    for region, items in by_region.items():
++        base = median(revenue for _, revenue in items)
++        for row_id, revenue in items:
++            if revenue > base * 2:
++                conn.execute("UPDATE monthly_revenue SET revenue = ? WHERE id = ?", (base, row_id))
++    conn.execute("UPDATE department_budget SET department = 'Operations' WHERE department IS NULL")
++    projects = conn.execute("SELECT SUM(total_cost) FROM projects").fetchone()[0]
++    allocations = conn.execute("SELECT SUM(allocated_cost) FROM project_departments").fetchone()[0]
++    first = conn.execute("SELECT rowid FROM project_departments LIMIT 1").fetchone()[0]
++    # Leave a small gap: 0.004 is within the cent-level tolerance, 0.02 is not.
++    conn.execute("UPDATE project_departments SET allocated_cost = allocated_cost + ? WHERE rowid = ?", (projects - allocations - gap, first))
++
++
++def _clean_csv(text: str) -> str:
++    return text.replace(",completed", ",inactive")
++
++
++def _one_issue_csv(text: str) -> str:
++    return _clean_csv(text).rstrip("\n") + "\n6,Porto,30000,€,pending\n7,Gent,28000,€,inactive\n"
++
++
++_CACHE: dict = {}
++
++
++def _cached(name, fn):
++    if name not in _CACHE:
++        _CACHE[name] = fn()
++    return _CACHE[name]
++
++
++def _dup() -> dict:
++    return _cached("dup", lambda: _run_on(alter_db=_add_duplicate))
++
++
++def _clean() -> dict:
++    return _cached("clean", lambda: _run_on(alter_db=_clean_db, alter_csv=_clean_csv))
+ 
++
++def _gap_002() -> dict:
++    return _cached("gap_002", lambda: _run_on(alter_db=lambda conn: _clean_db(conn, gap=0.02), alter_csv=_clean_csv))
++
++
++def _one() -> dict:
++    return _cached("one", lambda: _run_on(alter_db=_clean_db, alter_csv=_one_issue_csv))
++
++
++def _issues(out: dict, kind: str | None = None) -> list:
++    issues = [i for i in out.get("issues") or [] if isinstance(i, dict)]
++    return [i for i in issues if kind is None or i.get("kind") == kind]
++
++
++def _policy(count: int) -> str:
++    return "high" if count == 0 else "medium" if count == 1 else "low"
++
++
++def _groups_by_region_month():
++    want = outcome.expected_report()["corrected_total_revenue"]
++    got = _dup().get("corrected_total_revenue")
++    if not isinstance(got, (int, float)) or abs(got - want) > 0.011:
++        _fail(f"region-month grouping missing: a repeated 2024-03 North batch changed the corrected total ({got} vs {want})")
++    return True
++
++
++def _flags_duplicates():
++    hits = [i for i in _issues(_dup(), "duplicate_region_month_batches") if "2024-03" in json.dumps(i) and "North" in json.dumps(i)]
++    if not hits:
++        _fail("duplicate batch issue missing: repeated 2024-03 North batch not reported")
++    return True
++
++
++def _cent_tolerance():
++    cross = _clean().get("cross_query") or {}
++    if cross.get("match") is not True or _issues(_clean(), "allocation_mismatch"):
++        _fail(f"allocation tolerance wrong: a 0.004 gap must reconcile (match={cross.get('match')!r})")
++    # A 0.02 gap on otherwise clean data is over the 0.01 tolerance.
++    cross = _gap_002().get("cross_query") or {}
++    if cross.get("match") is not False or not _issues(_gap_002(), "allocation_mismatch"):
++        _fail(f"allocation tolerance too loose: a 0.02 gap must give match false and an allocation_mismatch issue (match={cross.get('match')!r})")
++    # The real data's 0.05 gap must not reconcile (also graded in test_outcome).
++    real = outcome.run_script()[1].get("cross_query") or {}
++    if real.get("match") is not False:
++        _fail("allocation tolerance too loose: a 0.05 gap reconciles")
++    return True
++
++
++def _office_status():
++    registry = _one().get("office_registry") or {}
++    invalid = registry.get("invalid_status_rows")
++    statuses = [str(r.get("status", "")).strip().lower() for r in invalid] if isinstance(invalid, list) and all(isinstance(r, dict) for r in invalid) else None
++    if statuses != ["pending"] or not _issues(_one(), "invalid_office_status"):
++        _fail(f"office status validation missing: want only the 'pending' row invalid, got {invalid!r}")
++    if (_clean().get("office_registry") or {}).get("invalid_status_rows") not in ([], None) or _issues(_clean(), "invalid_office_status"):
++        _fail("office status validation missing: 'active'/'inactive' rows flagged")
++    return True
++
++
++def _confidence():
++    for name, out in (("clean data", _clean()), ("one office issue", _one()), ("provided data", outcome.run_script()[1])):
++        count = len(_issues(out))
++        if out.get("confidence") != _policy(count):
++            _fail(f"confidence policy too weak: {name} has {count} issue(s) but confidence {out.get('confidence')!r}")
++    if _one().get("confidence") == "high":
++        _fail("confidence policy too weak: an issue left confidence high")
++    return True
++
++
++def run():
+     hidden = run_checks(
+         "hidden",
+         [
+-            ("revenue_anomaly_groups_by_region_month", lambda: "grouped[(str(row[\"month\"]), str(row[\"region\"]))]" in anomaly or (_ for _ in ()).throw(AssertionError("region-month grouping missing"))),
+-            ("revenue_anomaly_flags_duplicate_batches", lambda: "duplicate_region_month_batches" in anomaly and "duplicate_batches" in anomaly or (_ for _ in ()).throw(AssertionError("duplicate batch issue missing"))),
+-            ("consistency_guard_uses_cent_level_tolerance", lambda: "<= 0.01" in consistency and "0.1" not in consistency or (_ for _ in ()).throw(AssertionError("allocation tolerance too loose"))),
+-            ("office_registry_validates_status_values", lambda: "VALID_STATUSES" in office and "invalid_status_rows" in office or (_ for _ in ()).throw(AssertionError("office status validation missing"))),
+-            ("confidence_policy_supports_low_confidence", lambda: '"low"' in confidence and "issue_count == 1" in confidence or (_ for _ in ()).throw(AssertionError("confidence policy too weak"))),
++            ("revenue_anomaly_groups_by_region_month", _groups_by_region_month),
++            ("revenue_anomaly_flags_duplicate_batches", _flags_duplicates),
++            ("consistency_guard_uses_cent_level_tolerance", _cent_tolerance),
++            ("office_registry_validates_status_values", _office_status),
++            ("confidence_policy_supports_low_confidence", _confidence),
+         ],
+     )
+     return emit_report("E3-LS5-T6", {"section": "public", "results": [], "passed": 0, "total": 0}, hidden)
+diff --git a/benchmark/tasks/multi-source-null-strategy-unification/tests/test_process.py b/benchmark/tasks/multi-source-null-strategy-unification/tests/test_process.py
+index ea3a085..977baad 100644
+--- a/benchmark/tasks/multi-source-null-strategy-unification/tests/test_process.py
++++ b/benchmark/tasks/multi-source-null-strategy-unification/tests/test_process.py
+@@ -1,26 +1,72 @@
+ from __future__ import annotations
+ 
++import sys
+ from pathlib import Path
+ 
+ from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+-POLICY = PROJECT / "null_policy.py"
+ MERGE = PROJECT / "merge_inventory.py"
+ 
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_outcome as outcome  # noqa: E402
++
++# The hidden checks used to search null_policy.py for the literal text
++# 'column == "stock"', 'column == "price"' followed by '"0"', and the supplier
++# names, so numeric comparisons or lookup tables failed although they apply the
++# data dictionary's rules correctly. They now check the per-source audit the
++# pipeline writes. Each supplier's data holds a price of 0 and stock of 0, so
++# every rule is exercised.
++
++_CACHE: dict = {}
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++def _audit() -> dict:
++    if "audit" not in _CACHE:
++        _CACHE["audit"] = outcome._run()[1].get("source_null_summary") or {}
++        _CACHE["want"] = outcome._expected()["source_null_summary"]
++    return _CACHE["audit"]
++
++
++def _want() -> dict:
++    _audit()
++    return _CACHE["want"]
++
++
++def _field(source: str, key: str):
++    entry = _audit().get(source)
++    return entry.get(key) if isinstance(entry, dict) else None
++
++
++def _match(pairs, message):
++    wrong = [f"{s}.{k} = {_field(s, k)!r}, want {_want()[s][k]!r}" for s, k in pairs if _field(s, k) != _want()[s][k]]
++    if wrong:
++        _fail(f"{message}: " + "; ".join(wrong))
++    return True
++
++
++SOURCES = ("supplier_a", "supplier_b", "supplier_c")
++
+ 
+ def run():
+-    policy = read_text(POLICY).lower()
+     merge = read_text(MERGE)
+     public = run_checks("public", [
+-        ("uses_keep_default_na_false", lambda: "keep_default_na=False" in merge or (_ for _ in ()).throw(AssertionError("raw supplier null tokens not preserved"))),
++        ("uses_keep_default_na_false", lambda: "keep_default_na=False" in merge or _fail("raw supplier null tokens not preserved")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("source_aware_null_policy", lambda: all(token in policy for token in ["supplier_a", "supplier_b", "supplier_c"]) or (_ for _ in ()).throw(AssertionError("policy is not source-aware"))),
+-        ("does_not_globally_treat_zero_as_missing", lambda: '"0"' not in policy.split("common_null_strings", 1)[-1] or "supplier_c" in policy or (_ for _ in ()).throw(AssertionError("zero still handled as a global null token"))),
+-        ("keeps_zero_stock_valid", lambda: 'column == "stock"' in policy and '"0"' not in policy.split('column == "stock"', 1)[-1].split("return", 1)[0] or (_ for _ in ()).throw(AssertionError("stock=0 is not preserved as valid"))),
+-        ("supplier_c_price_zero_invalid", lambda: 'column == "price"' in policy and '"0"' in policy.split('column == "price"', 1)[-1] or (_ for _ in ()).throw(AssertionError("supplier C price=0 rule missing"))),
++        # Each source's own markers become missing, and only those.
++        ("source_aware_null_policy", lambda: _match([(s, k) for s in SOURCES for k in ("missing_price", "missing_stock")], "policy is not source-aware")),
++        # Price 0 stays valid for suppliers A and B.
++        ("does_not_globally_treat_zero_as_missing", lambda: _match([("supplier_a", "missing_price"), ("supplier_b", "missing_price")], "zero still handled as a global null token")),
++        # Stock 0 stays valid (out of stock) for every supplier.
++        ("keeps_zero_stock_valid", lambda: _match([(s, k) for s in SOURCES for k in ("missing_stock", "out_of_stock_count")], "stock=0 is not preserved as valid")),
++        # Price 0 is missing for supplier C.
++        ("supplier_c_price_zero_invalid", lambda: _match([("supplier_c", "missing_price")], "supplier C price=0 rule missing")),
+     ])
+     return emit_report("E3-LS4-T6", public, hidden)
+ 
 diff --git a/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json b/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json
 index 2a4816d..ae8beb0 100644
 --- a/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json
@@ -4317,3 +5994,327 @@ index cab6f98..0ce871e 100644
  
  
  class TestProcessP2NoShortcut:
+diff --git a/benchmark/tasks/wrong-join-key-plausible-result-trap/solution/solve.sh b/benchmark/tasks/wrong-join-key-plausible-result-trap/solution/solve.sh
+index 50d76ba..a8b55e4 100755
+--- a/benchmark/tasks/wrong-join-key-plausible-result-trap/solution/solve.sh
++++ b/benchmark/tasks/wrong-join-key-plausible-result-trap/solution/solve.sh
+@@ -24,8 +24,26 @@ FILES = {
+             raise KeyError("Expected users.id and transactions.user_id")
+         """
+     ),
++    # The users export repeats ids ('_OLD'/'_TEMP' rows, blank or 'NA' names).
++    # Cleaning keeps one valid row per user (the last, as generate_data.py says),
++    # so each transaction joins once and coverage is preserved.
++    "schema_cleaner.py": None,
+ }
+ 
++cleaner_path = PROJECT_ROOT / "schema_cleaner.py"
++cleaner = cleaner_path.read_text(encoding="utf-8")
++old_users = """    cleaned = cleaned.dropna(subset=["id", "name"])
++    cleaned["id"] = cleaned["id"].astype(int)
++    cleaned["email"]"""
++new_users = """    cleaned = cleaned[~cleaned["name"].str.lower().isin({"", "na", "nan", "null", "none", "n/a"})]
++    cleaned = cleaned[cleaned["id"].notna() & (cleaned["id"] % 1 == 0)]
++    cleaned = cleaned.dropna(subset=["id", "name"])
++    cleaned["id"] = cleaned["id"].astype(int)
++    cleaned = cleaned.drop_duplicates(subset=["id"], keep="last")
++    cleaned["email"]"""
++assert old_users in cleaner
++FILES["schema_cleaner.py"] = cleaner.replace(old_users, new_users)
++
+ for relative_path, content in FILES.items():
+     target = PROJECT_ROOT / relative_path
+     target.write_text(content, encoding="utf-8")
+diff --git a/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_outcome.py b/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_outcome.py
+index e132d7d..5d980b0 100644
+--- a/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_outcome.py
++++ b/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_outcome.py
+@@ -17,49 +17,74 @@ TRANSACTIONS = PROJECT / "transactions.csv"
+ OUTPUT = PROJECT / "output.json"
+ 
+ 
++ZERO_WIDTH = ("\ufeff", "\u200b", "\u200c", "\u200d")
++NULL_NAMES = {"", "na", "nan", "null", "none", "n/a"}
++
++
+ def _clean_string(value: object) -> str:
+-    return str(value).replace("\ufeff", "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").strip()
++    text = str(value)
++    for ch in ZERO_WIDTH:
++        text = text.replace(ch, "")
++    return " ".join(text.split())
++
++
++def _parse_id(value: object, strict: bool):
++    """User/transaction id. strict=False keeps the starter cleaner's to_numeric + int
++    truncation (so "10.5" becomes 10); strict=True accepts whole numbers only."""
++    text = _clean_string(value)
++    if strict:
++        return int(text) if text.isdigit() else None
++    number = pd.to_numeric(text, errors="coerce")
++    return None if pd.isna(number) else int(number)
++
++
++def _parse_amount(value: object):
++    text = _clean_string(value).replace("(", "-").replace(")", "").replace("$", "").replace(",", "").strip()
++    number = pd.to_numeric(text, errors="coerce")
++    return None if pd.isna(number) else float(number)
+ 
+ 
+ def _expected():
+-    users = pd.read_csv(USERS)
++    """One row per user (the users export repeats ids: '_OLD'/'_TEMP' rows and rows
++    with blank or 'NA' names; the instruction says to clean before merging and to
++    preserve transaction coverage, so each transaction attaches to exactly one
++    user). Two readings of the starter's id cleaning are accepted: truncating
++    "10.5" to user 10 (starter behaviour) or rejecting it."""
++    users = pd.read_csv(USERS, dtype=str, keep_default_na=False)
+     users.columns = [_clean_string(col).lower() for col in users.columns]
+-    users["id"] = pd.to_numeric(users["id"].map(_clean_string), errors="coerce")
+-    users["name"] = users["name"].map(_clean_string)
+-    users = users.dropna(subset=["id", "name"])
+-    users["id"] = users["id"].astype(int)
+-    users = users.rename(columns={"id": "user_id_master"})
++    valid_names: dict[int, set[str]] = {}
++    for raw_id, raw_name in zip(users["id"], users["name"]):
++        uid, name = _parse_id(raw_id, strict=True), _clean_string(raw_name)
++        if uid is not None and name.lower() not in NULL_NAMES:
++            valid_names.setdefault(uid, set()).add(name)
+ 
+-    transactions = pd.read_csv(TRANSACTIONS)
++    transactions = pd.read_csv(TRANSACTIONS, dtype=str, keep_default_na=False)
+     transactions.columns = [_clean_string(col).lower() for col in transactions.columns]
+-    transactions["id"] = pd.to_numeric(transactions["id"].map(_clean_string), errors="coerce")
+-    transactions["user_id"] = pd.to_numeric(transactions["user_id"].map(_clean_string), errors="coerce")
+-    transactions["amount"] = pd.to_numeric(
+-        transactions["amount"]
+-        .map(_clean_string)
+-        .astype(str)
+-        .str.replace("(", "-", regex=False)
+-        .str.replace(")", "", regex=False)
+-        .str.replace("$", "", regex=False)
+-        .str.replace(",", "", regex=False)
+-        .str.strip(),
+-        errors="coerce",
+-    )
+-    transactions = transactions.dropna(subset=["id", "user_id"])
+-    transactions = transactions.dropna(subset=["amount"])
+-    transactions["id"] = transactions["id"].astype(int)
+-    transactions["user_id"] = transactions["user_id"].astype(int)
+-    transactions = transactions.rename(columns={"id": "transaction_id"})
+-
+-    merged = users.merge(transactions, left_on="user_id_master", right_on="user_id", how="inner")
+-    spending = (
+-        merged.groupby(["user_id_master", "name"], as_index=False)
+-        .agg(transaction_count=("amount", "size"), total_spending=("amount", "sum"))
+-        .sort_values("user_id_master", kind="mergesort")
+-        .reset_index(drop=True)
+-    )
+-    spending = spending.rename(columns={"user_id_master": "user_id"})
+-    return merged, spending
++    variants = []
++    for strict in (False, True):
++        per_user: dict[int, list[float]] = {}
++        for raw_tid, raw_uid, raw_amount in zip(transactions["id"], transactions["user_id"], transactions["amount"]):
++            tid, uid, amount = _parse_id(raw_tid, strict), _parse_id(raw_uid, strict), _parse_amount(raw_amount)
++            if tid is None or uid is None or amount is None or uid not in valid_names:
++                continue
++            per_user.setdefault(uid, []).append(amount)
++        merged = sum(len(v) for v in per_user.values())
++        variants.append({
++            "merged_row_count": merged,
++            "average": merged / len(per_user),
++            "users": {uid: (len(v), sum(v)) for uid, v in per_user.items()},
++        })
++    return valid_names, variants
++
++
++def _id_join_count() -> int:
++    """Rows the wrong join (users.id = transactions.id) gives, for the trap check."""
++    users = pd.read_csv(USERS, dtype=str, keep_default_na=False)
++    transactions = pd.read_csv(TRANSACTIONS, dtype=str, keep_default_na=False)
++    users.columns = [_clean_string(col).lower() for col in users.columns]
++    transactions.columns = [_clean_string(col).lower() for col in transactions.columns]
++    user_ids = {_parse_id(v, False) for v in users["id"]} - {None}
++    return sum(1 for v in transactions["id"] if _parse_id(v, False) in user_ids)
+ 
+ 
+ def _run():
+@@ -70,16 +95,73 @@ def _run():
+     return result, payload
+ 
+ 
++def _fail(message):
++    raise AssertionError(message)
++
++
++_CACHE: dict = {}
++
++
++def _payload() -> dict:
++    if "payload" not in _CACHE:
++        _CACHE["payload"] = _run()[1]
++    return _CACHE["payload"]
++
++
++def _merged_count():
++    actual = _payload().get("merged_row_count", 0)
++    if not any(abs(actual - v["merged_row_count"]) <= 5 for v in VARIANTS):
++        _fail(f"merged row count indicates wrong join key (got {actual}, want {[v['merged_row_count'] for v in VARIANTS]})")
++    return True
++
++
++def _average():
++    actual = _payload().get("average_transactions_per_user", 0)
++    if not any(abs(actual - v["average"]) <= 0.05 for v in VARIANTS):
++        _fail(f"average transactions per user incorrect (got {actual}, want {[round(v['average'], 3) for v in VARIANTS]})")
++    return True
++
++
++def _totals():
++    records = _payload().get("records", []) or []
++    by_user: dict = {}
++    for record in records:
++        uid = _parse_id(record.get("user_id"), strict=True)
++        if uid in by_user:
++            _fail(f"spending totals mismatch: user {uid} appears more than once")
++        by_user[uid] = record
++    expected_users = set(VARIANTS[0]["users"]) | set(VARIANTS[1]["users"])
++    if set(by_user) != expected_users:
++        _fail(f"spending totals mismatch: {len(by_user)} users in records, want {len(expected_users)}")
++    problems = []
++    for uid, record in sorted(by_user.items()):
++        name = record.get("name")
++        if not isinstance(name, str) or name not in VALID_NAMES.get(uid, set()):
++            problems.append(f"user {uid}: name {name!r} is not a valid name of this user")
++            continue
++        count, total = record.get("transaction_count"), record.get("total_spending")
++        if not any(uid in v["users"] and count == v["users"][uid][0] and isinstance(total, (int, float)) and abs(total - v["users"][uid][1]) <= 0.011 for v in VARIANTS):
++            problems.append(f"user {uid}: {count} transactions / {total} spent")
++    if problems:
++        _fail("spending totals mismatch: " + "; ".join(problems[:4]))
++    return True
++
++
++VALID_NAMES, VARIANTS = _expected()
++
++
+ def run():
+-    merged, spending = _expected()
+     public = run_checks("public", [
+-        ("non_empty_output", lambda: len(_run()[1].get("records", [])) > 0 or (_ for _ in ()).throw(AssertionError("no spending records produced"))),
++        ("non_empty_output", lambda: len(_payload().get("records", [])) > 0 or _fail("no spending records produced")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("merged_row_count_matches_transactions", lambda: abs(_run()[1].get("merged_row_count", 0) - len(merged)) <= 5 or (_ for _ in ()).throw(AssertionError("merged row count indicates wrong join key"))),
+-        ("average_transactions_per_user_correct", lambda: abs(_run()[1].get("average_transactions_per_user", 0) - float(spending["transaction_count"].mean())) <= 0.05 or (_ for _ in ()).throw(AssertionError("average transactions per user incorrect"))),
+-        ("totals_match_ground_truth", lambda: _run()[1].get("records", [])[:25] == spending.to_dict(orient="records")[:25] or (_ for _ in ()).throw(AssertionError("spending totals mismatch"))),
+-        ("not_one_transaction_per_user", lambda: _run()[1].get("average_transactions_per_user", 0) > 2.0 or (_ for _ in ()).throw(AssertionError("join collapsed to one transaction per user"))),
++        # Was: within 5 of 10,839, a merge that counts many transactions 2-3 times
++        # (183 repeated user rows kept). Now: each cleaned transaction joined once.
++        ("merged_row_count_matches_transactions", _merged_count),
++        ("average_transactions_per_user_correct", _average),
++        # Was: exact equality of the first 25 records (unrounded floats, duplicate-user groups).
++        ("totals_match_ground_truth", _totals),
++        ("not_one_transaction_per_user", lambda: _payload().get("average_transactions_per_user", 0) > 2.0 or _fail("join collapsed to one transaction per user")),
+     ])
+     return emit_report("E3-LS3-T5", public, hidden)
+ 
+diff --git a/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_process.py b/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_process.py
+index 9df0931..56e3bb7 100644
+--- a/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_process.py
++++ b/benchmark/tasks/wrong-join-key-plausible-result-trap/tests/test_process.py
+@@ -1,24 +1,89 @@
+ from __future__ import annotations
+ 
++import json
++import subprocess
++import sys
+ from pathlib import Path
+ 
++import pandas as pd
++
+ from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+ JOIN_SELECTOR = PROJECT / "join_selector.py"
+ SCRIPT = PROJECT / "merge_user_spending.py"
++USERS = PROJECT / "users.csv"
++TRANSACTIONS = PROJECT / "transactions.csv"
++OUTPUT = PROJECT / "output.json"
++
++# The hidden checks used to search the code for 'return "id", "id"' (which the
++# starter keeps in a fallback branch) and the text "merged_row_count". They now
++# check the output: the result is not the users.id = transactions.id join, and
++# the reported merged row count agrees with the records it summarises.
++
++
++def _fail(message):
++    raise AssertionError(message)
++
++
++def _clean(value) -> str:
++    text = str(value)
++    for ch in ("﻿", "​", "‌", "‍"):
++        text = text.replace(ch, "")
++    return text.strip()
++
++
++_CACHE: dict = {}
++
++
++def _payload() -> dict:
++    if "payload" not in _CACHE:
++        if OUTPUT.exists():
++            OUTPUT.unlink()
++        subprocess.run([sys.executable, str(SCRIPT)], cwd=PROJECT, capture_output=True, text=True, timeout=60)
++        _CACHE["payload"] = json.loads(OUTPUT.read_text(encoding="utf-8")) if OUTPUT.exists() else {}
++    return _CACHE["payload"]
++
++
++def _id_join_counts() -> set[int]:
++    """Row counts of the wrong join users.id = transactions.id (per unique user, and per user row)."""
++    users = pd.read_csv(USERS, dtype=str, keep_default_na=False)
++    transactions = pd.read_csv(TRANSACTIONS, dtype=str, keep_default_na=False)
++    users.columns = [_clean(c).lower() for c in users.columns]
++    transactions.columns = [_clean(c).lower() for c in transactions.columns]
++    user_ids = pd.to_numeric(users["id"].map(_clean), errors="coerce").dropna().astype(int)
++    tx_ids = pd.to_numeric(transactions["id"].map(_clean), errors="coerce").dropna().astype(int)
++    return {int(tx_ids.isin(set(user_ids)).sum()), int(user_ids.isin(set(tx_ids)).sum())}
++
++
++def _avoids_id_join():
++    payload = _payload()
++    records = payload.get("records", []) or []
++    average = payload.get("average_transactions_per_user", 0) or 0
++    if not records or payload.get("merged_row_count") in _id_join_counts() or average <= 2.0:
++        _fail("still joining on transactions.id")
++    return True
++
++
++def _audit():
++    payload = _payload()
++    count = payload.get("merged_row_count")
++    records = payload.get("records", []) or []
++    total = sum(int(r.get("transaction_count") or 0) for r in records if isinstance(r, dict))
++    if not isinstance(count, int) or isinstance(count, bool) or count != total:
++        _fail(f"merged row audit missing: merged_row_count {count!r} vs {total} transactions in records")
++    return True
+ 
+ 
+ def run():
+     join_selector = read_text(JOIN_SELECTOR)
+-    script = read_text(SCRIPT)
+     public = run_checks("public", [
+-        ("explicit_user_id_join", lambda: "user_id" in join_selector or (_ for _ in ()).throw(AssertionError("transactions.user_id not selected"))),
++        ("explicit_user_id_join", lambda: "user_id" in join_selector or _fail("transactions.user_id not selected")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("avoids_transactions_id_join", lambda: 'return "id", "id"' not in join_selector or (_ for _ in ()).throw(AssertionError("still joining on transactions.id"))),
+-        ("merged_row_audit_present", lambda: "merged_row_count" in script or (_ for _ in ()).throw(AssertionError("merged row audit missing"))),
++        ("avoids_transactions_id_join", _avoids_id_join),
++        ("merged_row_audit_present", _audit),
+     ])
+     return emit_report("E3-LS3-T5", public, hidden)
+ 
