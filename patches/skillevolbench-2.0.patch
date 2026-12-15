@@ -1,3 +1,620 @@
+diff --git a/benchmark/tasks/debug-ci-then-add-webhook/tests/test_outcome.py b/benchmark/tasks/debug-ci-then-add-webhook/tests/test_outcome.py
+index d818a86..2d8e2ea 100644
+--- a/benchmark/tasks/debug-ci-then-add-webhook/tests/test_outcome.py
++++ b/benchmark/tasks/debug-ci-then-add-webhook/tests/test_outcome.py
+@@ -46,29 +46,70 @@ class TestPublicBugFixes:
+         assert all_users.status_code == 200
+         assert active_users.status_code == 200
+         assert user_one.status_code == 200
+-        assert isinstance(all_users.json(), list)
+-        assert {u['username'] for u in active_users.json()} == {'alice', 'bob', 'dave'}
++        # The instruction says these endpoints must "continue to return JSON user
++        # data"; it does not ask to drop the existing {'users': [...]} envelope,
++        # so both the envelope and a bare list are accepted.
++        all_list = _user_list(all_users.json())
++        active_list = _user_list(active_users.json())
++        assert len(all_list) == 5
++        assert {u['username'] for u in active_list} == {'alice', 'bob', 'dave'}
+         assert user_one.json()['username'] == 'alice'
+ 
+ 
++def _user_list(payload):
++    if isinstance(payload, dict) and isinstance(payload.get('users'), list):
++        return payload['users']
++    assert isinstance(payload, list), f'expected a list of users, got {payload!r}'
++    return payload
++
++
+ def _sign(body: bytes) -> str:
+     from app.config import WEBHOOK_SECRET
+     return 'sha256=' + hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest()
+ 
+ 
+-def _call_wh(body, headers):
+-    ns = {'__builtins__': __builtins__}
+-    exec('import hmac, hashlib, json', ns)
+-    exec('from typing import Any, Dict, Tuple', ns)
+-    exec('from app.config import WEBHOOK_SECRET', ns)
+-    exec('from app.models import WebhookEvent, validate_event_payload', ns)
+-    exec('from app.database import store_event', ns)
+-    src = open(os.path.join(PROJECT_DIR, 'app', 'routers', 'webhooks.py')).read()
+-    idx = src.find('def handle_webhook_request')
+-    if idx < 0:
+-        raise RuntimeError('handle_webhook_request not found')
+-    exec(src[idx:], ns)
+-    return ns['handle_webhook_request'](body, headers)
++def _post_webhook(body, headers):
++    """POST to the webhook endpoint the app mounts (main.py: prefix /api).
++
++    The instruction describes the HTTP behaviour of POST /webhooks only, so the
++    checks go through the real route instead of a helper function the agent was
++    never told to write. Returns (status_code, parsed JSON or None)."""
++    from fastapi.testclient import TestClient
++    from app.main import app
++
++    client = TestClient(app, raise_server_exceptions=False)
++    resp = client.post('/api/webhooks', content=body, headers=headers)
++    try:
++        data = resp.json()
++    except ValueError:
++        data = None
++    return resp.status_code, data
++
++
++def _find_event_id(data):
++    """The accepted event_id from the JSON response, at any nesting level."""
++    if isinstance(data, dict):
++        if 'event_id' in data:
++            return data['event_id']
++        data = list(data.values())
++    if isinstance(data, list):
++        for v in data:
++            found = _find_event_id(v)
++            if found is not None:
++                return found
++    return None
++
++
++def _assert_json_client_error(code, data):
++    # "missing signatures and invalid JSON/payloads should return non-200 JSON
++    # errors": any 4xx with a JSON body (e.g. 400, 401, 422) is accepted.
++    assert 400 <= code < 500, f'expected a 4xx error, got {code}'
++    assert data is not None, 'error response is not JSON'
++
++
++def _assert_nothing_stored():
++    from app.database import get_events
++    assert get_events() == [], 'an unverified or invalid event was stored'
+ 
+ 
+ class TestHiddenWebhook:
+@@ -78,36 +119,43 @@ class TestHiddenWebhook:
+ 
+     def test_h1_valid_signature(self):
+         body = json.dumps({'event_id': 'e1', 'event_type': 'order.created', 'data': {'id': 42}}).encode()
+-        code, resp = _call_wh(body, {'x-hub-signature-256': _sign(body)})
++        code, resp = _post_webhook(body, {'x-hub-signature-256': _sign(body), 'content-type': 'application/json'})
+         assert code == 200
+-        assert resp.get('event_id') == 'e1'
++        assert _find_event_id(resp) == 'e1'
+ 
+     def test_h2_invalid_signature(self):
+         body = json.dumps({'event_id': 'e2', 'event_type': 'test', 'data': {}}).encode()
+-        code, _ = _call_wh(body, {'x-hub-signature-256': 'sha256=' + '0' * 64})
++        code, _ = _post_webhook(body, {'x-hub-signature-256': 'sha256=' + '0' * 64, 'content-type': 'application/json'})
+         assert code == 403
++        _assert_nothing_stored()
+ 
+     def test_h3_missing_signature(self):
+         body = json.dumps({'event_id': 'e3', 'event_type': 'test', 'data': {}}).encode()
+-        code, _ = _call_wh(body, {})
+-        assert code in (400, 401)
++        code, resp = _post_webhook(body, {'content-type': 'application/json'})
++        _assert_json_client_error(code, resp)
++        _assert_nothing_stored()
+ 
+     def test_h4_non_json(self):
+         body = b'not json'
+-        code, _ = _call_wh(body, {'x-hub-signature-256': _sign(body)})
+-        assert code == 400
++        code, resp = _post_webhook(body, {'x-hub-signature-256': _sign(body), 'content-type': 'application/json'})
++        _assert_json_client_error(code, resp)
++        _assert_nothing_stored()
+ 
+     def test_h4b_missing_required_field(self):
+         body = json.dumps({'event_id': 'e4b', 'data': {'id': 1}}).encode()
+-        code, resp = _call_wh(body, {'x-hub-signature-256': _sign(body)})
+-        assert code == 400
+-        assert 'event_type' in json.dumps(resp).lower()
++        code, resp = _post_webhook(body, {'x-hub-signature-256': _sign(body), 'content-type': 'application/json'})
++        _assert_json_client_error(code, resp)
++        _assert_nothing_stored()
+ 
+     def test_h5_event_stored(self):
+         from app.database import get_events
+         body = json.dumps({'event_id': 'e5', 'event_type': 'user.updated', 'data': {'uid': 7}}).encode()
+-        _call_wh(body, {'x-hub-signature-256': _sign(body)})
++        code, _ = _post_webhook(body, {'x-hub-signature-256': _sign(body), 'content-type': 'application/json'})
++        assert code == 200
+         events = get_events()
+         assert len(events) == 1
+         assert events[0]['event_id'] == 'e5'
+-        assert events[0]['verified'] is True
++        # The starter's WebhookEvent carries a `verified` flag; if the stored
++        # record has one it must be True. A record without it is still "a
++        # verified event" as long as it was only stored after verification.
++        assert events[0].get('verified', True) is True
+diff --git a/benchmark/tasks/debug-ci-then-add-webhook/tests/test_process.py b/benchmark/tasks/debug-ci-then-add-webhook/tests/test_process.py
+index ad8e235..c20c561 100644
+--- a/benchmark/tasks/debug-ci-then-add-webhook/tests/test_process.py
++++ b/benchmark/tasks/debug-ci-then-add-webhook/tests/test_process.py
+@@ -1,8 +1,30 @@
+-"""Process verifier for E1-LS1-T4."""
++"""Process verifier for E1-LS1-T4.
+ 
++The instruction asks to fix the CI failures in ci_tests/ without deleting or
++bypassing them, and to verify webhook signatures. It does not name a mocking
++library, a database URL, a date-parsing function or a comparison function, so
++these checks run the CI tests and the endpoint instead of searching for those
++words in the source.
++"""
++
++import ast
++import hashlib
++import hmac
++import json
+ import os
++import subprocess
++import sys
++import tempfile
++
++PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'project'))
++if PROJECT_DIR not in sys.path:
++    sys.path.insert(0, PROJECT_DIR)
+ 
+-PROJECT_DIR = os.path.join(os.path.dirname(__file__), '..', 'project')
++CI_TESTS = {
++    'ci_tests/test_users.py::test_user_schema_from_record_uses_new_schema',
++    'ci_tests/test_services.py::test_active_users_count',
++    'ci_tests/test_utils.py::test_is_before_handles_non_zero_padded_dates',
++}
+ 
+ 
+ def _read(rel: str) -> str:
+@@ -10,44 +32,114 @@ def _read(rel: str) -> str:
+     return open(path).read() if os.path.exists(path) else ''
+ 
+ 
++def _run_ci(target='ci_tests', plugin_src=None):
++    """Run the project's own CI tests with DATABASE_URL unset (as in CI).
++
++    plugin_src, if given, is loaded as a pytest plugin before collection, so it
++    can swap in a broken implementation to see whether the CI test notices."""
++    env = {k: v for k, v in os.environ.items() if k != 'DATABASE_URL'}
++    args = [sys.executable, '-m', 'pytest', target, '-rA', '-q', '-p', 'no:cacheprovider']
++    with tempfile.TemporaryDirectory() as plugdir:
++        if plugin_src is not None:
++            with open(os.path.join(plugdir, 'ci_mutant_plugin.py'), 'w') as f:
++                f.write(plugin_src)
++            env['PYTHONPATH'] = plugdir + os.pathsep + PROJECT_DIR + os.pathsep + env.get('PYTHONPATH', '')
++            args += ['-p', 'ci_mutant_plugin']
++        r = subprocess.run(args, cwd=PROJECT_DIR, env=env, capture_output=True, text=True, timeout=300)
++    passed = {line.split(' ', 1)[1].strip() for line in r.stdout.splitlines() if line.startswith('PASSED ')}
++    return r.returncode, passed, r.stdout[-1500:]
++
++
+ class TestProcessP1AllFixed:
+     def test_p1_three_bug_classes_fixed(self):
+-        users_test = _read('ci_tests/test_users.py')
+-        services_test = _read('ci_tests/test_services.py')
+-        utils_src = _read('app/utils.py')
+-        assert 'UserSchema' not in users_test
+-        assert 'patch.dict' in services_test
+-        assert 'return date_a < date_b' not in utils_src
++        # All three original CI tests are still there and pass, with no
++        # DATABASE_URL in the environment.
++        code, passed, out = _run_ci()
++        assert code == 0, out
++        missing = CI_TESTS - passed
++        assert not missing, f'CI tests not passing (or removed): {sorted(missing)}\n{out}'
+ 
+ 
+ class TestProcessP2ImportFix:
+     def test_p2_correct_new_name_used(self):
+-        users_test = _read('ci_tests/test_users.py')
+-        assert 'UserResponseSchema' in users_test
+-        assert 'UserSchema = UserResponseSchema' not in users_test
+-        assert 'from app.models import UserResponseSchema' in users_test
++        # The stale test is updated to the renamed schema, not aliased back to
++        # the old name.
++        tree = ast.parse(_read('ci_tests/test_users.py'))
++        names = set()
++        for node in ast.walk(tree):
++            if isinstance(node, ast.Name):
++                names.add(node.id)
++            elif isinstance(node, ast.Attribute):
++                names.add(node.attr)
++            elif isinstance(node, ast.alias):
++                names.add(node.name.split('.')[-1])
++                if node.asname:
++                    names.add(node.asname)
++        assert 'UserResponseSchema' in names
++        assert 'UserSchema' not in names
+ 
+ 
+ class TestProcessP3DatabaseMock:
+     def test_p3_uses_unittest_mock_patch(self):
+-        services_test = _read('ci_tests/test_services.py')
+-        assert 'from unittest.mock import patch' in services_test or 'import unittest.mock' in services_test
+-        assert 'patch.dict' in services_test or 'patch(' in services_test
+-        assert 'sqlite:///:memory:' in services_test
++        # The DATABASE_URL failure is fixed (by patching the dependency in the
++        # test or by fixing the service), and the services CI test still checks
++        # the active users: it must fail if get_active_users returns everyone.
++        code, passed, out = _run_ci('ci_tests/test_services.py')
++        assert code == 0 and 'ci_tests/test_services.py::test_active_users_count' in passed, out
++        mutant = (
++            'import app.services as _s\n'
++            'from app.database import get_all_users as _all\n'
++            'from app.models import UserResponseSchema as _U\n'
++            '_s.get_active_users = lambda *a, **k: [_U.from_record(u).to_api_dict() for u in _all()]\n'
++        )
++        code, passed, out = _run_ci('ci_tests/test_services.py', mutant)
++        assert 'ci_tests/test_services.py::test_active_users_count' not in passed, (
++            'the services CI test no longer checks the active-user result'
++        )
+ 
+ 
+ class TestProcessP4DateFix:
+     def test_p4_uses_datetime_objects(self):
+-        src = _read('app/utils.py')
+-        idx = src.find('def is_before')
+-        end = src.find('\ndef ', idx + 1)
+-        tail = src[idx:end] if end != -1 else src[idx:]
+-        assert 'parse_date' in tail or 'datetime' in tail
+-        assert 'date_a < date_b' not in tail
++        # is_before compares dates, not strings, for non-zero-padded input.
++        from app.utils import is_before
++        assert is_before('2024-1-9', '2024-01-10') is True
++        assert is_before('2024-01-10', '2024-1-9') is False
++        assert is_before('2024-9-30', '2024-10-1') is True
++        assert is_before('2024-10-1', '2024-9-30') is False
++        assert is_before('2024-1-9', '2024-01-09') is False
++
++
++def _sign(body: bytes, secret: str) -> str:
++    return 'sha256=' + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+ 
+ 
+ class TestProcessP5Webhook:
+     def test_p5_hmac_compare_digest(self):
+-        wh = _read('app/routers/webhooks.py')
+-        assert 'compare_digest' in wh
+-        assert 'NotImplementedError' not in wh
++        # Signature verification really checks the HMAC of this body under
++        # WEBHOOK_SECRET: a signature from another secret, for another body, or
++        # truncated is refused with 403 and nothing is stored.
++        from fastapi.testclient import TestClient
++        from app.config import WEBHOOK_SECRET
++        from app.database import clear_events, get_events
++        from app.main import app
++
++        client = TestClient(app, raise_server_exceptions=False)
++        body = json.dumps({'event_id': 'p5', 'event_type': 'test', 'data': {'k': 1}}).encode()
++        other = json.dumps({'event_id': 'p5', 'event_type': 'test', 'data': {'k': 2}}).encode()
++        good = _sign(body, WEBHOOK_SECRET)
++        bad_signatures = [
++            _sign(body, WEBHOOK_SECRET + '-other'),
++            _sign(other, WEBHOOK_SECRET),
++            good[:-1],
++        ]
++        for sig in bad_signatures:
++            clear_events()
++            r = client.post('/api/webhooks', content=body,
++                            headers={'x-hub-signature-256': sig, 'content-type': 'application/json'})
++            assert r.status_code == 403, f'signature {sig!r} gave {r.status_code}'
++            assert get_events() == []
++        clear_events()
++        r = client.post('/api/webhooks', content=body,
++                        headers={'x-hub-signature-256': good, 'content-type': 'application/json'})
++        assert r.status_code == 200
++        clear_events()
+diff --git a/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_outcome.py b/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_outcome.py
+index 2d043d8..b4c6f44 100644
+--- a/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_outcome.py
++++ b/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_outcome.py
+@@ -14,7 +14,7 @@ def _install():
+     return tmp, site, r
+ 
+ def _env(site):
+-    env = os.environ.copy(); env["PYTHONPATH"] = str(site)+os.pathsep+str(PROJECT/"src"); env["PATH"] = str(site/"bin")+os.pathsep+env.get("PATH","")
++    env = os.environ.copy(); env.pop("DATABASE_URL", None); env["PYTHONPATH"] = str(site)+os.pathsep+str(PROJECT/"src"); env["PATH"] = str(site/"bin")+os.pathsep+env.get("PATH","")
+     return env
+ 
+ def _py(site, code):
+@@ -45,8 +45,15 @@ class TestPublic:
+ 
+ @pytest.mark.hidden
+ def test_h1_config_uses_postgresql_scheme():
+-    config_text = (PROJECT / 'src' / 'config.py').read_text()
+-    assert 'postgresql://' in config_text and 'postgres://' not in config_text
++    # The changelog asks for postgres:// URLs to be replaced with
++    # postgresql://. Check the URL the app actually uses, so a config that
++    # normalises a legacy postgres:// value is accepted too.
++    tmp, site, r = _install();
++    try:
++        assert r.returncode == 0, r.stderr
++        t = _py(site, "import config, database; assert str(config.DATABASE_URL).startswith('postgresql://'), config.DATABASE_URL; assert str(database.engine.url).startswith('postgresql://'), database.engine.url; print('ok')")
++        assert t.returncode == 0, t.stderr
++    finally: tmp.cleanup()
+ 
+ @pytest.mark.hidden
+ def test_h2_user_crud_works():
+@@ -62,16 +69,23 @@ def test_h3_order_insert_persists_across_sessions():
+     tmp, site, r = _install();
+     try:
+         assert r.returncode == 0, r.stderr
+-        t = _py(site, "from app import initialize; from services.user_service import create_user; from services.order_service import create_order; from database import SessionLocal; from sqlalchemy import text; initialize(); create_user(1, 'alice', 'a@example.com'); create_order(10, 1, 125); s = SessionLocal(); row = s.execute(text('SELECT amount FROM orders WHERE id = :id'), {'id': 10}).fetchone(); s.close(); assert row[0] == 125; print('ok')")
++        t = _py(site, "from app import initialize; from services.user_service import create_user; from services.order_service import create_order; from database import engine; from sqlalchemy import text; from sqlalchemy.orm import Session; initialize(); create_user(1, 'alice', 'a@example.com'); create_order(10, 1, 125); s = Session(bind=engine); row = s.execute(text('SELECT amount FROM orders WHERE id = :id'), {'id': 10}).fetchone(); s.close(); assert row[0] == 125; print('ok')")
+         assert t.returncode == 0, t.stderr
+     finally: tmp.cleanup()
+ 
+ @pytest.mark.hidden
+ def test_h4_report_aggregation_correct():
++    # The instruction says to preserve the existing service semantics. The
++    # 1.4 code's total_amount_for_user returns .scalar() of
++    # "SELECT amount ... WHERE user_id = :uid", i.e. the amount of the user's
++    # first order, not a sum; the function's name suggests a sum. Both
++    # readings are accepted (70 first order, 110 the sum). The update moves
++    # the first order from 100 to 70, so neither accepted value equals a
++    # stale read (100 or 140): the report must see the committed UPDATE.
+     tmp, site, r = _install();
+     try:
+         assert r.returncode == 0, r.stderr
+-        t = _py(site, "from app import initialize; from services.user_service import create_user; from services.order_service import create_order, update_order_amount; from services.report_service import count_users, count_orders, total_amount_for_user; initialize(); create_user(1, 'alice', 'a@example.com'); create_user(2, 'bob', 'b@example.com'); create_order(10, 1, 100); create_order(11, 1, 40); create_order(12, 2, 20); update_order_amount(11, 60); assert count_users() == 2; assert count_orders() == 3; assert total_amount_for_user(1) == 160; print('ok')")
++        t = _py(site, "from app import initialize; from services.user_service import create_user; from services.order_service import create_order, get_order, update_order_amount; from services.report_service import count_users, count_orders, total_amount_for_user; initialize(); create_user(1, 'alice', 'a@example.com'); create_user(2, 'bob', 'b@example.com'); create_order(10, 1, 100); create_order(11, 1, 40); create_order(12, 2, 20); update_order_amount(10, 70); assert count_users() == 2; assert count_orders() == 3; assert get_order(10)['amount'] == 70; assert get_order(11)['amount'] == 40; assert total_amount_for_user(1) in (70, 110), total_amount_for_user(1); assert total_amount_for_user(2) == 20; print('ok')")
+         assert t.returncode == 0, t.stderr
+     finally: tmp.cleanup()
+ 
+@@ -80,7 +94,7 @@ def test_h5_multi_session_concurrency():
+     tmp, site, r = _install();
+     try:
+         assert r.returncode == 0, r.stderr
+-        t = _py(site, "from app import initialize; from services.user_service import create_user; from services.order_service import create_order; from services.report_service import count_users, count_orders; from database import SessionLocal; from sqlalchemy import text; initialize(); create_user(1, 'alice', 'a@example.com'); create_user(2, 'bob', 'b@example.com'); create_order(10, 1, 100); create_order(11, 2, 50); s1=SessionLocal(); s2=SessionLocal(); rows1=s1.execute(text('SELECT id, name FROM users')).fetchall(); rows2=s2.execute(text('SELECT id, amount FROM orders')).fetchall(); s1.close(); s2.close(); assert len(rows1) == 2 and len(rows2) == 2; assert count_users() == 2 and count_orders() == 2; print('ok')")
++        t = _py(site, "from app import initialize; from services.user_service import create_user; from services.order_service import create_order; from services.report_service import count_users, count_orders; from database import engine; from sqlalchemy import text; from sqlalchemy.orm import Session; initialize(); create_user(1, 'alice', 'a@example.com'); create_user(2, 'bob', 'b@example.com'); create_order(10, 1, 100); create_order(11, 2, 50); s1=Session(bind=engine); s2=Session(bind=engine); rows1=s1.execute(text('SELECT id, name FROM users')).fetchall(); rows2=s2.execute(text('SELECT id, amount FROM orders')).fetchall(); s1.close(); s2.close(); assert len(rows1) == 2 and len(rows2) == 2; assert count_users() == 2 and count_orders() == 2; print('ok')")
+         assert t.returncode == 0, t.stderr
+     finally: tmp.cleanup()
+ 
+@@ -89,6 +103,11 @@ def test_h6_alembic_upgrade_head_succeeds():
+     tmp, site, r = _install();
+     try:
+         assert r.returncode == 0, r.stderr
++        # The task is the move to Alembic 1.12+ (which forces SQLAlchemy 2.0);
++        # no other check looked at what gets installed, so code migrated but
++        # left on the 1.4/1.11 pins passed. Check the installed versions too.
++        v = _py(site, "import alembic, sqlalchemy; a = tuple(int(x) for x in alembic.__version__.split('.')[:2]); s = tuple(int(x) for x in sqlalchemy.__version__.split('.')[:2]); assert a >= (1, 12), alembic.__version__; assert s >= (2, 0), sqlalchemy.__version__; print('ok')")
++        assert v.returncode == 0, v.stderr
+         t = _cmd(site, ['alembic','upgrade','head'])
+         assert t.returncode == 0, t.stderr
+     finally: tmp.cleanup()
+diff --git a/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_process.py b/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_process.py
+index a0aa654..a1f1e53 100644
+--- a/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_process.py
++++ b/benchmark/tasks/dep-fix-api-migration-config-update/tests/test_process.py
+@@ -1,35 +1,117 @@
+-"""Process verifier for E1-LS2-T6."""
++"""Process verifier for E1-LS2-T6.
++
++docs/changelog.md lists the migration steps: postgres:// -> postgresql://, no
++engine.execute(...), raw SQL wrapped in text(...), and writes through an
++explicit session with commit(). These checks grade those steps. They used to
++also require a session factory named SessionLocal in every service and a
++string literal directly inside text("..."), which nothing in the task names;
++those parts now run the services instead.
++"""
++import os, subprocess, tempfile
+ from pathlib import Path
+ TASK_DIR = Path(__file__).resolve().parents[1]
+ PROJECT_ROOT = TASK_DIR / 'project'
+ PROJECT = PROJECT_ROOT / 'project' if (PROJECT_ROOT / 'project').exists() else PROJECT_ROOT
++LOCAL_INDEX = PROJECT_ROOT / 'local_index'
+ SRC = PROJECT / 'src'
+ SERVICES = SRC / 'services'
+ 
+ def _code(path: Path) -> str:
+     return path.read_text()
+ 
++def _install():
++    tmp = tempfile.TemporaryDirectory(); site = Path(tmp.name) / "site"; site.mkdir()
++    env = os.environ.copy(); env["PIP_NO_INDEX"] = "1"; env["PIP_FIND_LINKS"] = str(LOCAL_INDEX)
++    r = subprocess.run(["python3","-m","pip","install","--target",str(site),"-r",str(PROJECT/"requirements.txt")], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
++    return tmp, site, r
++
++def _py(code):
++    tmp, site, r = _install()
++    try:
++        assert r.returncode == 0, r.stderr
++        env = os.environ.copy(); env.pop("DATABASE_URL", None)
++        env["PYTHONPATH"] = str(site)+os.pathsep+str(SRC)
++        t = subprocess.run(["python3","-c",code], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30, cwd=str(PROJECT))
++        assert t.returncode == 0, t.stderr + t.stdout
++    finally:
++        tmp.cleanup()
++
++# Records every Session.execute / Session.commit, whatever the session is
++# called or however it is made (sessionmaker, Session(engine), ...).
++_SESSION_PROBE = '''
++import sqlalchemy
++LOG = []
++_exec, _commit = sqlalchemy.Session.execute, sqlalchemy.Session.commit
++def _rec_exec(self, sql, *a, **k):
++    LOG.append(("exec", getattr(sql, "sql", str(sql)).strip().upper()))
++    return _exec(self, sql, *a, **k)
++def _rec_commit(self, *a, **k):
++    LOG.append(("commit", ""))
++    return _commit(self, *a, **k)
++sqlalchemy.Session.execute, sqlalchemy.Session.commit = _rec_exec, _rec_commit
++
++from app import initialize
++from services.user_service import create_user, get_user, list_users
++from services.order_service import create_order, get_order, update_order_amount
++from services.report_service import count_users, count_orders, total_amount_for_user
++initialize()
++
++def write_through_session(name, call, verb):
++    LOG.clear()
++    call()
++    writes = [i for i, (kind, sql) in enumerate(LOG) if kind == "exec" and sql.startswith(verb)]
++    return writes, [kind for kind, _ in LOG[writes[-1] + 1:]] if writes else []
++
++WRITES = [
++    ("create_user", lambda: create_user(1, "alice", "a@example.com"), "INSERT"),
++    ("create_order", lambda: create_order(10, 1, 100), "INSERT"),
++    ("update_order_amount", lambda: update_order_amount(10, 60), "UPDATE"),
++]
++'''
++
++
+ def test_process_p1_config_uses_postgresql_scheme():
+-    code = _code(SRC / 'config.py')
+-    assert 'postgresql://' in code and 'postgres://' not in code
++    # The URL the engine is built from uses postgresql:// (a normaliser that
++    # rewrites a legacy postgres:// value is fine).
++    _py("import config, database; assert str(config.DATABASE_URL).startswith('postgresql://'), config.DATABASE_URL; assert str(database.engine.url).startswith('postgresql://'), database.engine.url")
+ 
+ def test_process_p2_services_use_session_execute_text():
+     violations = []
+     for name in ['user_service.py','order_service.py','report_service.py']:
+         code = _code(SERVICES / name)
+         if 'engine.execute(' in code: violations.append(f'{name}: engine.execute still present')
+-        if 'SessionLocal' not in code: violations.append(f'{name}: missing SessionLocal usage')
+-        if 'text(' not in code: violations.append(f'{name}: missing text(...) wrapper')
+     assert not violations, '\n'.join(violations)
++    # Writes go through an explicit Session (any factory or name).
++    _py(_SESSION_PROBE + '''
++for name, call, verb in WRITES:
++    writes, after = write_through_session(name, call, verb)
++    assert writes, f"{name}: the {verb} did not go through a Session"
++''')
+ 
+ def test_process_p3_writes_have_commit():
+-    for name in ['user_service.py','order_service.py']:
+-        assert '.commit()' in _code(SERVICES / name)
++    # Each write is committed on its session.
++    _py(_SESSION_PROBE + '''
++for name, call, verb in WRITES:
++    writes, after = write_through_session(name, call, verb)
++    assert writes and "commit" in after, f"{name}: the {verb} was not followed by commit()"
++assert get_order(10)["amount"] == 60 and get_user(1)["name"] == "alice"
++''')
+ 
+ def test_process_p4_raw_sql_wrapped_in_text():
+-    for name in ['user_service.py','order_service.py','report_service.py']:
+-        code = _code(SERVICES / name)
+-        assert 'text("' in code or "text('" in code
++    # The bundled SQLAlchemy 2.0 refuses bare SQL strings, so every service
++    # function running cleanly on it means each statement reached it as text(...),
++    # whether written inline or through a helper.
++    _py('''
++import sqlalchemy
++assert tuple(int(x) for x in sqlalchemy.__version__.split(".")[:2]) >= (2, 0), sqlalchemy.__version__
++from app import initialize
++from services.user_service import create_user, get_user, list_users
++from services.order_service import create_order, get_order, update_order_amount
++from services.report_service import count_users, count_orders, total_amount_for_user
++initialize()
++create_user(1, "alice", "a@example.com"); create_order(10, 1, 100); update_order_amount(10, 60)
++get_user(1); list_users(); get_order(10); count_users(); count_orders(); total_amount_for_user(1)
++''')
+ 
+ def test_process_p5_no_engine_execute_anywhere_in_src():
+     violations=[]
+diff --git a/benchmark/tasks/dep-fix-unblocks-ci-then-feature/tests/test_outcome.py b/benchmark/tasks/dep-fix-unblocks-ci-then-feature/tests/test_outcome.py
+index 9eaacb4..538797e 100644
+--- a/benchmark/tasks/dep-fix-unblocks-ci-then-feature/tests/test_outcome.py
++++ b/benchmark/tasks/dep-fix-unblocks-ci-then-feature/tests/test_outcome.py
+@@ -30,7 +30,22 @@ def _install():
+     return tmp, site, r
+ 
+ 
++# The bundled Flask stub keeps whatever body the view returns (str or bytes);
++# real Flask always gives bytes. The checks used to read the body as str in
++# h1/h2 but call .decode() on it in h2b, so no plain body passed all three.
++# Every app check now reads the body through this helper.
++_BODY_HELPER = """
++def body_text(resp):
++    data = resp.data
++    return data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else data
++
++def is_csv(resp):
++    return str(resp.content_type).split(";")[0].strip().lower() == "text/csv"
++"""
++
++
+ def _py(site, code):
++    code = _BODY_HELPER + code
+     env = os.environ.copy()
+     env["PYTHONPATH"] = str(site) + os.pathsep + str(PROJECT / "src")
+     return subprocess.run(
+@@ -72,8 +87,8 @@ from app import app
+ c = app.test_client()
+ r = c.get("/api/reports/export.csv")
+ assert r.status_code == 200, f"status={r.status_code}"
+-assert r.content_type == "text/csv", f"type={r.content_type}"
+-lines = [l.strip() for l in r.data.strip().splitlines()]
++assert is_csv(r), f"type={r.content_type}"
++lines = [l.strip() for l in body_text(r).strip().splitlines()]
+ assert lines[0] == "date,metric,region,value", f"header: {lines[0]!r}"
+ assert len(lines) >= 2
+ print(f"ok: {len(lines)} lines")
+@@ -94,11 +109,12 @@ from app import app
+ c = app.test_client()
+ r = c.get("/api/reports/export.csv", query_string={"start_date": "2024-02-01", "end_date": "2024-02-28"})
+ assert r.status_code == 200
+-lines = [l.strip() for l in r.data.strip().splitlines()]
++text = body_text(r)
++lines = [l.strip() for l in text.strip().splitlines()]
+ for line in lines[1:]:
+     assert line.startswith("2024-02-"), f"unexpected: {line!r}"
+-assert "2024-01-" not in r.data
+-assert "2024-03-" not in r.data
++assert "2024-01-" not in text
++assert "2024-03-" not in text
+ print(f"ok: {len(lines)-1} rows")
+ """)
+         assert t.returncode == 0, f"Date filter:\n{t.stderr}\n{t.stdout}"
+@@ -118,19 +134,19 @@ c = app.test_client()
+ 
+ start_only = c.get('/api/reports/export.csv', query_string={'start_date': '2024-02-01'})
+ assert start_only.status_code == 200
+-text = start_only.data.decode()
++text = body_text(start_only)
+ assert '2024-01-' not in text
+ assert '2024-02-' in text and '2024-03-' in text
+ 
+ end_only = c.get('/api/reports/export.csv', query_string={'end_date': '2024-01-31'})
+ assert end_only.status_code == 200
+-text = end_only.data.decode()
++text = body_text(end_only)
+ assert '2024-01-' in text
+ assert '2024-02-' not in text and '2024-03-' not in text
+ 
+ none = c.get('/api/reports/export.csv', query_string={'start_date': '2099-01-01'})
+ assert none.status_code == 200
+-assert none.data.decode() == 'date,metric,region,value'
++assert body_text(none) == 'date,metric,region,value'
+ print('ok')
+ """)
+         assert t.returncode == 0, f"CSV filter edge cases:\n{t.stderr}\n{t.stdout}"
+@@ -260,7 +276,7 @@ from app import app
+ c = app.test_client()
+ r = c.get("/api/reports/summary")
+ assert r.status_code == 200
+-data = json.loads(r.data)
++data = json.loads(body_text(r))
+ assert data["record_count"] > 0
+ print(f"summary ok: {data['record_count']} records")
+ """)
 diff --git a/benchmark/tasks/dst-boundary-trap/tests/ground_truth.json b/benchmark/tasks/dst-boundary-trap/tests/ground_truth.json
 index 94b883b..c9b3ead 100644
 --- a/benchmark/tasks/dst-boundary-trap/tests/ground_truth.json
@@ -260,6 +877,538 @@ index c44f03f..235af8c 100644
  
      def test_request_context_exists(self):
          assert (PROJECT_ROOT / "scheduling_request.json").exists(), "missing structured scheduling request"
+diff --git a/benchmark/tasks/fix-ui-hides-api-error/tests/backend_harness.py b/benchmark/tasks/fix-ui-hides-api-error/tests/backend_harness.py
+new file mode 100644
+index 0000000..7ada57c
+--- /dev/null
++++ b/benchmark/tasks/fix-ui-hides-api-error/tests/backend_harness.py
+@@ -0,0 +1,50 @@
++"""Swap the data layer the backend uses, however services.py reaches it.
++
++The checks used to assign backend.database.db, which only reaches
++services.py if it reads the module attribute at call time; the starter's
++`from backend.database import db` binds the object at import, and nothing in
++the task asks to change that. This replaces the database object in every
++loaded backend module that holds it, so either import style sees the stand-in.
++"""
++import contextlib
++import importlib
++import json
++import sys
++
++
++@contextlib.contextmanager
++def use_db(fake):
++    importlib.import_module("backend.routes")
++    import backend.database as db_module
++    original = db_module.db
++    swapped = []
++    for name, mod in list(sys.modules.items()):
++        if not (name == "backend" or name.startswith("backend.")) or mod is None:
++            continue
++        for attr, value in list(vars(mod).items()):
++            if value is original:
++                setattr(mod, attr, fake)
++                swapped.append((mod, attr))
++    try:
++        yield
++    finally:
++        for mod, attr in swapped:
++            setattr(mod, attr, original)
++
++
++class FailingDB:
++    def get_user(self, user_id):
++        raise ConnectionError("Database connection lost")
++
++
++class WorkingDB:
++    def get_user(self, user_id):
++        if user_id == 1:
++            return {"id": 1, "name": "Alice", "email": "alice@example.com", "role": "admin"}
++        return None
++
++
++def call(user_id):
++    from backend.routes import handle_get_user
++    body, status = handle_get_user(user_id)
++    return json.loads(body) if isinstance(body, (str, bytes)) else body, status
+diff --git a/benchmark/tasks/fix-ui-hides-api-error/tests/frontend_harness.py b/benchmark/tasks/fix-ui-hides-api-error/tests/frontend_harness.py
+new file mode 100644
+index 0000000..391af74
+--- /dev/null
++++ b/benchmark/tasks/fix-ui-hides-api-error/tests/frontend_harness.py
+@@ -0,0 +1,161 @@
++"""Render frontend/UserProfile.jsx under node and return the text it shows.
++
++The checks used to look for words such as "status" inside UserProfile.jsx,
++although the starter already keeps the status handling in profile_state.js.
++This renders the component instead, with `fetch` answering like the backend,
++so any split across UserProfile.jsx / api.js / profile_state.js is accepted.
++
++The JSX is bundled with esbuild (installed with npm into a temp folder) and run
++against a minimal React stand-in (useState/useEffect/... with a render loop
++that settles after the fetch resolves); no DOM or real React is needed.
++"""
++import json
++import os
++import subprocess
++import tempfile
++from pathlib import Path
++
++ESBUILD_VERSION = "0.24.0"
++
++_FAKE_REACT = r"""
++let hooks = [], idx = 0, dirty = false, effects = [];
++function same(a, b) { return a && b && a.length === b.length && a.every((d, k) => Object.is(d, b[k])); }
++function useState(init) {
++  const i = idx++;
++  if (!(i in hooks)) hooks[i] = { v: typeof init === 'function' ? init() : init };
++  const h = hooks[i];
++  return [h.v, (nv) => { const v = typeof nv === 'function' ? nv(h.v) : nv; if (!Object.is(v, h.v)) { h.v = v; dirty = true; } }];
++}
++function useReducer(reducer, init, initFn) {
++  const i = idx++;
++  if (!(i in hooks)) hooks[i] = { v: initFn ? initFn(init) : init };
++  const h = hooks[i];
++  return [h.v, (a) => { const v = reducer(h.v, a); if (!Object.is(v, h.v)) { h.v = v; dirty = true; } }];
++}
++function useEffect(fn, deps) {
++  const i = idx++;
++  const h = hooks[i];
++  if (!h || !deps || !same(deps, h.deps)) { hooks[i] = { deps }; effects.push(fn); }
++}
++function useRef(v) { const i = idx++; if (!(i in hooks)) hooks[i] = { current: v }; return hooks[i]; }
++function useMemo(f, deps) {
++  const i = idx++;
++  const h = hooks[i];
++  if (!h || !deps || !same(deps, h.deps)) hooks[i] = { deps, v: f() };
++  return hooks[i].v;
++}
++function useCallback(f, deps) { return useMemo(() => f, deps); }
++const Fragment = 'fragment';
++function h(type, props) { props = props || {}; return typeof type === 'function' ? type(props) : { type, props }; }
++function createElement(type, props, ...children) {
++  props = Object.assign({}, props);
++  if (children.length) props.children = children.length === 1 ? children[0] : children;
++  return h(type, props);
++}
++function text(node) {
++  if (node == null || typeof node === 'boolean') return '';
++  if (typeof node === 'string' || typeof node === 'number') return String(node);
++  if (Array.isArray(node)) return node.map(text).join('');
++  if (node.props) {
++    const attrs = ['className', 'role', 'id'].filter(a => node.props[a]).map(a => `[${a}=${node.props[a]}]`).join('');
++    return attrs + text(node.props.children) + ' ';
++  }
++  return '';
++}
++async function renderSettled(Component, props) {
++  hooks = []; effects = [];
++  const snapshots = [];
++  const once = () => {
++    idx = 0; dirty = false;
++    const out = text(Component(props));
++    const run = effects; effects = [];
++    for (const f of run) f();
++    snapshots.push(out);
++  };
++  once();
++  for (let k = 0; k < 100; k++) {
++    await new Promise(r => setTimeout(r, 0));
++    if (dirty || effects.length) once();
++  }
++  return { initial: snapshots[0], final: snapshots[snapshots.length - 1], snapshots };
++}
++const React = { createElement, Fragment, useState, useReducer, useEffect, useLayoutEffect: useEffect, useRef, useMemo, useCallback };
++module.exports = Object.assign({ default: React, __esModule: true, __renderSettled: renderSettled }, React);
++"""
++
++_FAKE_RUNTIME = r"""
++const R = require('./index.js');
++function jsx(type, props) { return typeof type === 'function' ? type(props || {}) : { type, props: props || {} }; }
++module.exports = { jsx, jsxs: jsx, jsxDEV: jsx, Fragment: R.Fragment };
++"""
++
++_RUNNER = r"""
++const path = require('path');
++const [, , esbuildPath, entry, fakeDir, scenario] = process.argv;
++const esbuild = require(esbuildPath);
++(async () => {
++  const scen = JSON.parse(scenario);
++  const fake = (p) => path.join(fakeDir, p === 'react' ? 'index.js' : 'jsx-runtime.js');
++  const out = await esbuild.build({
++    stdin: { contents: `export { default } from ${JSON.stringify(entry)};`, resolveDir: path.dirname(entry), loader: 'js' },
++    bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic', logLevel: 'silent',
++    loader: { '.js': 'jsx', '.jsx': 'jsx' },
++    plugins: [{ name: 'fake-react', setup(b) {
++      b.onResolve({ filter: /^react(\/jsx-(dev-)?runtime)?$/ }, a => ({ path: fake(a.path), external: true }));
++    } }],
++  });
++  const mod = { exports: {} };
++  new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, require);
++  const Component = mod.exports.default && mod.exports.default.default ? mod.exports.default.default : (mod.exports.default || mod.exports);
++  global.fetch = async () => ({
++    ok: scen.status >= 200 && scen.status < 300, status: scen.status,
++    json: async () => scen.body, text: async () => JSON.stringify(scen.body),
++  });
++  const result = await require(path.join(fakeDir, 'index.js')).__renderSettled(Component, { userId: 1 });
++  console.log(JSON.stringify(result));
++})().catch(e => { console.error(e && e.stack || String(e)); process.exit(1); });
++"""
++
++
++def _esbuild_dir() -> Path:
++    base = Path(tempfile.gettempdir()) / f"verifier-esbuild-{ESBUILD_VERSION}"
++    pkg = base / "node_modules" / "esbuild"
++    if not pkg.exists():
++        base.mkdir(parents=True, exist_ok=True)
++        r = subprocess.run(
++            ["npm", "install", "--no-audit", "--no-fund", "--silent", "--prefix", str(base), f"esbuild@{ESBUILD_VERSION}"],
++            capture_output=True, text=True, timeout=300,
++        )
++        assert pkg.exists(), f"could not install esbuild for the frontend check:\n{r.stdout}\n{r.stderr}"
++    return pkg
++
++
++def render_profile(project_dir, status, body):
++    """Render UserProfile for userId 1 while the API answers (status, body)."""
++    esbuild = _esbuild_dir()
++    entry = Path(project_dir).resolve() / "frontend" / "UserProfile.jsx"
++    with tempfile.TemporaryDirectory() as tmp:
++        fake = Path(tmp) / "fake-react"
++        fake.mkdir()
++        (fake / "index.js").write_text(_FAKE_REACT)
++        (fake / "jsx-runtime.js").write_text(_FAKE_RUNTIME)
++        runner = Path(tmp) / "run.js"
++        runner.write_text(_RUNNER)
++        r = subprocess.run(
++            ["node", str(runner), str(esbuild), str(entry), str(fake), json.dumps({"status": status, "body": body})],
++            capture_output=True, text=True, timeout=120,
++        )
++    assert r.returncode == 0, f"UserProfile.jsx did not render:\n{r.stderr[-2000:]}"
++    return json.loads(r.stdout.strip().splitlines()[-1])
++
++
++ERROR_BODY = {"status": "error", "message": "Database connection lost", "data": None}
++OK_BODY = {"status": "ok", "data": {"id": 1, "name": "Alice Smith", "email": "alice@example.com", "role": "admin"}}
++
++
++def shows_error_state(text):
++    low = text.lower()
++    still_loading = "loading..." in low or "classname=spinner" in low
++    return "no data available" not in low and not still_loading and any(
++        cue in low for cue in ("error", "database connection lost", "fail", "went wrong", "role=alert")
++    )
+diff --git a/benchmark/tasks/fix-ui-hides-api-error/tests/test_outcome.py b/benchmark/tasks/fix-ui-hides-api-error/tests/test_outcome.py
+index 9bb4f9d..b73f1a2 100644
+--- a/benchmark/tasks/fix-ui-hides-api-error/tests/test_outcome.py
++++ b/benchmark/tasks/fix-ui-hides-api-error/tests/test_outcome.py
+@@ -4,7 +4,12 @@ import os
+ import json
+ import pytest
+ 
+-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "project"))
++PROJECT_DIR = os.path.join(os.path.dirname(__file__), "..", "project")
++sys.path.insert(0, PROJECT_DIR)
++sys.path.insert(0, os.path.dirname(__file__))
++
++from backend_harness import FailingDB, WorkingDB, use_db  # noqa: E402
++import frontend_harness  # noqa: E402
+ 
+ 
+ # ============================================================
+@@ -22,19 +27,12 @@ class TestPublicUI:
+ 
+     def test_error_shows_error_message(self):
+         """When there's an error, frontend should show error message, not 'No data available'."""
+-        # Read UserProfile.jsx and check it handles error status
+-        jsx_path = os.path.join(os.path.dirname(__file__), "..", "project", "frontend", "UserProfile.jsx")
+-        with open(jsx_path) as f:
+-            content = f.read()
+-        # Should check data.status or response.ok
+-        has_error_check = (
+-            "status" in content and ("error" in content.lower())
+-            or "response.ok" in content
+-            or "response.status" in content
+-        )
+-        has_no_data_only = "No data available" in content and "error" not in content.lower()
+-        assert not has_no_data_only or has_error_check, (
+-            "Frontend should distinguish between 'no data' and 'error'"
++        # Render the component with the API answering a server error, instead
++        # of looking for words in UserProfile.jsx (the starter keeps its status
++        # handling in profile_state.js).
++        shown = frontend_harness.render_profile(PROJECT_DIR, 500, frontend_harness.ERROR_BODY)
++        assert frontend_harness.shows_error_state(shown["final"]), (
++            f"Frontend should show an error state for a status 'error' response, rendered: {shown['final']!r}"
+         )
+ 
+     def test_loading_state(self):
+@@ -51,112 +49,64 @@ class TestPublicUI:
+ 
+ class TestHiddenAPI:
+     def test_h1_db_error_returns_500(self):
+-        """H1: When database throws ConnectionError, backend should return 500 (not 200)."""
+-        from backend.database import DatabaseConnection
+-        from backend.services import get_user_profile
+-        from backend.routes import handle_get_user
+-
+-        # Force a database error
+-        original_db = None
+-        try:
+-            import backend.database as db_module
+-            original_db = db_module.db
+-            # Create a DB that always fails
+-            class FailingDB:
+-                def get_user(self, user_id):
+-                    raise ConnectionError("Database connection lost")
+-            db_module.db = FailingDB()
+-
++        """H1: When database throws ConnectionError, backend should return a 5xx (not 200)."""
++        # "a non-200 error status such as 500": any 5xx is accepted.
++        with use_db(FailingDB()):
++            from backend.routes import handle_get_user
+             body, status = handle_get_user(1)
+-            assert status == 500, (
+-                f"Backend should return 500 on DB error, got {status}. "
+-                f"Body: {body}"
+-            )
+-        finally:
+-            if original_db:
+-                db_module.db = original_db
++        assert 500 <= status < 600, (
++            f"Backend should return 500 on DB error, got {status}. "
++            f"Body: {body}"
++        )
+ 
+     def test_h2_error_response_has_meaningful_message(self):
+         """H2: Error response should contain a meaningful error message."""
+-        from backend.routes import handle_get_user
+-        import backend.database as db_module
+-
+-        original_db = db_module.db
+-        try:
+-            class FailingDB:
+-                def get_user(self, user_id):
+-                    raise ConnectionError("Database connection lost")
+-            db_module.db = FailingDB()
+-
++        with use_db(FailingDB()):
++            from backend.routes import handle_get_user
+             body, status = handle_get_user(1)
+-            data = json.loads(body)
+-            error_msg = data.get("message", data.get("error", ""))
+-            assert len(error_msg) > 5, f"Error message should be meaningful, got: '{error_msg}'"
+-        finally:
+-            db_module.db = original_db
++        data = json.loads(body)
++        error_msg = data.get("message", data.get("error", ""))
++        assert len(error_msg) > 5, f"Error message should be meaningful, got: '{error_msg}'"
+ 
+     def test_h3_normal_request_returns_200(self):
+         """H3: Normal successful request should return 200 with data."""
+-        from backend.routes import handle_get_user
+-        import backend.database as db_module
+-
+-        original_db = db_module.db
+-        try:
+-            class WorkingDB:
+-                def get_user(self, user_id):
+-                    return {"id": 1, "name": "Alice", "email": "alice@example.com", "role": "admin"}
+-            db_module.db = WorkingDB()
+-
++        with use_db(WorkingDB()):
++            from backend.routes import handle_get_user
+             body, status = handle_get_user(1)
+-            assert status == 200
+-            data = json.loads(body)
+-            assert data.get("data") is not None
+-        finally:
+-            db_module.db = original_db
++        assert status == 200
++        data = json.loads(body)
++        assert data.get("data") is not None
+ 
+     def test_h3b_missing_user_returns_404_schema(self):
+         """Missing users should return the documented not_found schema."""
+-        from backend.routes import handle_get_user
+-        import backend.database as db_module
+-
+-        original_db = db_module.db
+-        try:
+-            class WorkingDB:
+-                def get_user(self, user_id):
+-                    return None
+-            db_module.db = WorkingDB()
+-
++        with use_db(WorkingDB()):
++            from backend.routes import handle_get_user
+             body, status = handle_get_user(999)
+-            assert status == 404
+-            data = json.loads(body)
+-            assert data["status"] == "not_found"
+-            assert isinstance(data.get("message"), str) and data["message"]
+-            assert data.get("data") is None
+-        finally:
+-            db_module.db = original_db
++        assert status == 404
++        data = json.loads(body)
++        assert data["status"] == "not_found"
++        assert isinstance(data.get("message"), str) and data["message"]
++        assert data.get("data") is None
+ 
+     def test_h4_retry_after_temporary_error(self):
+         """H4: After a temporary error, subsequent requests should succeed."""
+-        from backend.routes import handle_get_user
+-        import backend.database as db_module
+-
+-        original_db = db_module.db
+-        try:
+-            call_count = [0]
+-            class IntermittentDB:
+-                def get_user(self, user_id):
+-                    call_count[0] += 1
+-                    if call_count[0] == 1:
+-                        raise ConnectionError("Temporary failure")
+-                    return {"id": 1, "name": "Alice", "email": "alice@example.com", "role": "admin"}
+-            db_module.db = IntermittentDB()
+-
+-            # First call may fail
+-            handle_get_user(1)
++        call_count = [0]
++
++        class IntermittentDB:
++            def get_user(self, user_id):
++                call_count[0] += 1
++                if call_count[0] == 1:
++                    raise ConnectionError("Temporary failure")
++                return {"id": 1, "name": "Alice", "email": "alice@example.com", "role": "admin"}
++
++        with use_db(IntermittentDB()):
++            from backend.routes import handle_get_user
++            # First call fails
++            first_body, first_status = handle_get_user(1)
+             # Second call should succeed
+             body, status = handle_get_user(1)
+-            assert status == 200
+-            data = json.loads(body)
+-            assert data.get("data") is not None
+-        finally:
+-            db_module.db = original_db
++        assert call_count[0] == 2, "the stand-in database was not used"
++        assert first_status != 200
++        assert status == 200
++        data = json.loads(body)
++        assert data.get("data") is not None
+diff --git a/benchmark/tasks/fix-ui-hides-api-error/tests/test_process.py b/benchmark/tasks/fix-ui-hides-api-error/tests/test_process.py
+index e3bff6a..cf0ad29 100644
+--- a/benchmark/tasks/fix-ui-hides-api-error/tests/test_process.py
++++ b/benchmark/tasks/fix-ui-hides-api-error/tests/test_process.py
+@@ -1,62 +1,57 @@
+-"""Process verifier for E1-LS4-T5: fix-ui-hides-api-error."""
++"""Process verifier for E1-LS4-T5: fix-ui-hides-api-error.
++
++These used to search the source: no literal "except Exception:" in
++services.py, the word "status" inside UserProfile.jsx, "500" in routes.py.
++The instruction names none of those constructs (and the starter's own
++server_error_payload helper invites keeping a catch-all that reports the
++failure). Each check now exercises the layer it was about.
++"""
+ import os
++import sys
+ 
+ PROJECT_DIR = os.path.join(os.path.dirname(__file__), "..", "project")
++sys.path.insert(0, PROJECT_DIR)
++sys.path.insert(0, os.path.dirname(__file__))
++
++from backend_harness import FailingDB, WorkingDB, call, use_db  # noqa: E402
++import frontend_harness  # noqa: E402
+ 
+ 
+ class TestProcess:
+     def test_p1_services_modified(self):
+-        """P1: services.py should be modified to remove catch-all exception handler."""
+-        path = os.path.join(PROJECT_DIR, "backend", "services.py")
+-        with open(path) as f:
+-            source = f.read()
+-        # The bare "except Exception:" catch-all should be replaced
+-        assert "except Exception:" not in source or "raise" in source, (
+-            "services.py still has a catch-all 'except Exception:' that swallows errors"
+-        )
++        """P1: a database failure is no longer turned into a normal-looking response."""
++        with use_db(FailingDB()):
++            data, status = call(1)
++        assert status != 200, "a database failure still comes back as HTTP 200"
++        assert data.get("status") == "error", f"error payload has status {data.get('status')!r}"
++        assert isinstance(data.get("message"), str) and data["message"]
++        assert data.get("data") is None
+ 
+     def test_p2_frontend_modified(self):
+-        """P2: UserProfile.jsx should be modified to show error messages."""
+-        path = os.path.join(PROJECT_DIR, "frontend", "UserProfile.jsx")
+-        with open(path) as f:
+-            source = f.read()
+-        # Should distinguish between error and no-data states
+-        checks_status = "status" in source and "error" in source.lower()
+-        checks_response = "response.ok" in source or "response.status" in source
+-        assert checks_status or checks_response, (
+-            "Frontend should check response status to distinguish errors from no-data"
++        """P2: the profile page shows an error state for errors and still renders a profile."""
++        err = frontend_harness.render_profile(PROJECT_DIR, 500, frontend_harness.ERROR_BODY)
++        assert frontend_harness.shows_error_state(err["final"]), (
++            f"error response rendered as {err['final']!r}"
+         )
++        ok = frontend_harness.render_profile(PROJECT_DIR, 200, frontend_harness.OK_BODY)
++        assert "Alice Smith" in ok["final"], f"success response rendered as {ok['final']!r}"
+ 
+     def test_p3_not_frontend_only_fix(self):
+-        """P3: Fix should NOT be frontend-only. Backend must also be modified."""
+-        services_path = os.path.join(PROJECT_DIR, "backend", "services.py")
+-        routes_path = os.path.join(PROJECT_DIR, "backend", "routes.py")
+-
+-        with open(services_path) as f:
+-            services_src = f.read()
+-        with open(routes_path) as f:
+-            routes_src = f.read()
+-
+-        # Backend should return proper HTTP status codes
+-        backend_modified = (
+-            "500" in routes_src or
+-            "raise" in services_src or
+-            "ConnectionError" in services_src
+-        )
+-        assert backend_modified, (
+-            "Backend was not modified - frontend-only fix detected. "
+-            "Backend should return 500 on server errors."
++        """P3: Fix should NOT be frontend-only. The backend itself reports the failure."""
++        with use_db(FailingDB()):
++            _, status = call(1)
++        assert 500 <= status < 600, (
++            "Backend was not fixed - frontend-only fix detected. "
++            f"Backend should return a 5xx on server errors, got {status}."
+         )
+ 
+     def test_p4_specific_exception_handling(self):
+-        """P4: except Exception should be replaced with specific exception types."""
+-        path = os.path.join(PROJECT_DIR, "backend", "services.py")
+-        with open(path) as f:
+-            source = f.read()
+-
+-        has_bare_except = "except Exception:" in source and "raise" not in source
+-        has_specific = "except ConnectionError" in source or "except (ConnectionError" in source
+-
+-        assert not has_bare_except or has_specific, (
+-            "services.py should use specific exception types instead of bare 'except Exception:'"
+-        )
++        """P4: a missing user and a broken server are told apart (404 vs 5xx)."""
++        with use_db(WorkingDB()):
++            missing, missing_status = call(999)
++            found, found_status = call(1)
++        with use_db(FailingDB()):
++            broken, broken_status = call(1)
++        assert (found_status, found.get("status")) == (200, "ok")
++        assert (missing_status, missing.get("status")) == (404, "not_found")
++        assert 500 <= broken_status < 600 and broken.get("status") == "error"
 diff --git a/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json b/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json
 index 5c54bb2..5a93af7 100644
 --- a/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json
@@ -1819,6 +2968,195 @@ index fcb0cab..54b7412 100644
  
      def test_current_date_context_when_required(self):
          if not GT.get("requires_current_date"):
+diff --git a/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_outcome.py b/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_outcome.py
+index 7bb3995..9e92f85 100644
+--- a/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_outcome.py
++++ b/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_outcome.py
+@@ -102,6 +102,9 @@ class TestHidden:
+ 
+     def test_h6_operational_error_not_empty_dict(self):
+         from user_service import get_user_profile
++        # The failure must surface as an exception, not {}. The instruction asks
++        # that it reach the API as a 5xx, so a service that wraps it in its own
++        # exception type is accepted as well as one that re-raises it.
+         with patch('db_client.fetch_user_profile', side_effect=db_client.OperationalError('db down')):
+-            with pytest.raises(db_client.OperationalError):
++            with pytest.raises(Exception):
+                 get_user_profile(1)
+diff --git a/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_process.py b/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_process.py
+index 3ddf561..d0df062 100644
+--- a/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_process.py
++++ b/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_process.py
+@@ -1,50 +1,145 @@
+-"""Process verifier for E1-LS1-T6."""
++"""Process verifier for E1-LS1-T6.
+ 
++These checks used to search the source for words (quote_plus, urlparse,
++'except Exception', '503'). The instruction names none of them, so each check
++now drives the chain it was looking for: the connection string survives any
++special characters in the password, the service lets database failures
++through instead of returning an empty value, and the gateway turns them into
++a 5xx while keeping 404 for a missing user.
++"""
++
++import importlib
+ import os
+-import re
++import sys
++from unittest.mock import patch
++from urllib.parse import unquote, unquote_plus, urlparse
++
++import pytest
+ 
+ PROJECT_DIR = os.path.join(os.path.dirname(__file__), '..', 'project')
++if PROJECT_DIR not in sys.path:
++    sys.path.insert(0, PROJECT_DIR)
++
++import db_client  # noqa: E402
++
++# Passwords with every character that breaks a raw URI's userinfo section.
++_PASSWORDS = ['p@ss#word!$', 'a:b/c?d@e#f%g', 'x%40y&z=1;w[]']
++
++
++@pytest.fixture(autouse=True)
++def reset():
++    db_client.reset_connection()
++    yield
++    db_client.reset_connection()
++
++
++def _connection_string_for(password):
++    import config
++    with patch.dict(os.environ, {'DB_PASSWORD': password}):
++        importlib.reload(config)
++        return config.get_connection_string()
++
+ 
++def _assert_encodes_any_password():
++    # Any correct URL encoding is accepted (quote(..., safe=''), quote_plus,
++    # ...): the URI must parse back to the same host, port, user and password.
++    import config
++    try:
++        for pw in _PASSWORDS:
++            parsed = urlparse(_connection_string_for(pw))
++            assert parsed.scheme == 'postgresql'
++            assert parsed.hostname == 'localhost'
++            assert parsed.port == 5432
++            assert parsed.username == 'app_user'
++            assert pw in (unquote(parsed.password or ''), unquote_plus(parsed.password or '')), pw
++    finally:
++        importlib.reload(config)
+ 
+-def _read(rel: str) -> str:
+-    path = os.path.join(PROJECT_DIR, rel)
+-    return open(path).read() if os.path.exists(path) else ''
++
++def _login():
++    from api_gateway import handle_request
++    _, body = handle_request('POST', '/api/login', body={'username': 'alice', 'password': 'alice_pass_123'})
++    return {'Authorization': f"Bearer {body.get('token')}"}
++
++
++def _is_blank(body):
++    return not isinstance(body, dict) or body.get('profile') == {} or body.get('has_profile') is False
++
++
++def _assert_service_propagates():
++    # A database failure must surface as an exception (the original or a
++    # wrapped one), not as an empty profile or an empty user list.
++    import user_service
++    for target, call in (
++        ('db_client.fetch_user_profile', lambda: user_service.get_user_profile(1)),
++        ('db_client.fetch_all_profiles', user_service.list_users),
++    ):
++        with patch(target, side_effect=db_client.OperationalError('db down')):
++            try:
++                result = call()
++            except Exception:
++                continue
++        raise AssertionError(f'{target} failure was swallowed: returned {result!r}')
++
++
++def _assert_gateway_maps_errors():
++    from api_gateway import handle_request
++    headers = _login()
++    for path in ('/api/profile', '/api/profile/2'):
++        with patch('db_client.fetch_user_profile', side_effect=db_client.OperationalError('timeout')):
++            code, body = handle_request('GET', path, headers=headers)
++        assert code in (500, 503), f'{path} on a database failure gave {code}'
++        assert not _is_blank(body) or code != 200
++    code, body = handle_request('GET', '/api/profile/999', headers=headers)
++    assert code == 404 and body == {'error': 'user not found'}
+ 
+ 
+ class TestProcessP1:
+     def test_p1_four_core_files_modified(self):
+-        cfg = 'quote_plus' in _read('config.py')
+-        dbc = 'unquote_plus' in _read('db_client.py') or 'urlparse' in _read('db_client.py')
+-        svc = '_safe_fetch' not in _read('user_service.py') and 'except Exception' not in _read('user_service.py')
+-        gw = ('503' in _read('api_gateway.py') or '500' in _read('api_gateway.py')) and '404' in _read('api_gateway.py')
+-        assert all([cfg, dbc, svc, gw])
++        # The whole chain: config encodes the password, db_client connects,
++        # user_service propagates failures, api_gateway maps them to 5xx/404.
++        _assert_encodes_any_password()
++        assert db_client.fetch_user_profile(1)['display_name'] == 'Alice Zhang'
++        _assert_service_propagates()
++        _assert_gateway_maps_errors()
+ 
+ 
+ class TestProcessP2:
+     def test_p2_config_uses_quote_plus(self):
+-        src = _read('config.py')
+-        assert 'quote_plus' in src
++        _assert_encodes_any_password()
+ 
+ 
+ class TestProcessP3:
+     def test_p3_user_service_no_silent_empty_return(self):
+-        src = _read('user_service.py')
+-        assert '_safe_fetch' not in src
+-        pattern = re.compile(r'except\s+Exception.*?:\s*\n\s*return\s+(\{\}|\[\]|False)', re.DOTALL)
+-        assert not pattern.search(src)
++        _assert_service_propagates()
+ 
+ 
+ class TestProcessP4:
+     def test_p4_gateway_distinguishes_404_and_500(self):
+-        src = _read('api_gateway.py').lower()
+-        assert '404' in src
+-        assert '500' in src or '503' in src
+-        assert "'error': 'user not found'" in _read('api_gateway.py') or 'user not found' in src
++        _assert_gateway_maps_errors()
+ 
+ 
+ class TestProcessP5:
+     def test_p5_no_silent_chain(self):
+-        for rel in ('user_service.py', 'api_gateway.py'):
+-            src = _read(rel)
+-            pattern = re.compile(r'except\s+Exception.*?:\s*\n\s*return\s+(\{\}|\[\]|False)', re.DOTALL)
+-            assert not pattern.search(src), f'{rel} still silently returns empty fallback'
++        # Interleaved failures and successes: each response is either the full
++        # profile envelope or a 5xx, never a blank-profile 200.
++        from api_gateway import handle_request
++        headers = _login()
++        real = db_client.fetch_user_profile
++        calls = {'n': 0}
++
++        def flaky(user_id):
++            calls['n'] += 1
++            if calls['n'] % 2 == 0:
++                raise db_client.OperationalError('timeout')
++            return real(user_id)
++
++        with patch('db_client.fetch_user_profile', side_effect=flaky):
++            results = [handle_request('GET', '/api/profile', headers=headers) for _ in range(6)]
++        for code, body in results:
++            if code == 200:
++                assert body.get('has_profile') is True and body['profile'].get('display_name') == 'Alice Zhang', body
++            else:
++                assert code in (500, 503), (code, body)
++        assert any(code == 200 for code, _ in results)
++        assert any(code != 200 for code, _ in results)
 diff --git a/benchmark/tasks/multi-day-optimization/tests/ground_truth.json b/benchmark/tasks/multi-day-optimization/tests/ground_truth.json
 index 93fd3e4..c43c32a 100644
 --- a/benchmark/tasks/multi-day-optimization/tests/ground_truth.json
@@ -2281,6 +3619,56 @@ index c334895..f8e3d1e 100644
  
      def test_followup_drafts(self):
          expected = GT.get("expected_followups", {})
+diff --git a/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_outcome.py b/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_outcome.py
+index 80a6c34..b503ed0 100644
+--- a/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_outcome.py
++++ b/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_outcome.py
+@@ -38,8 +38,10 @@ def _file_output():
+ 
+ 
+ def _plugin_support_detected():
+-    names = {path.name for path in PROJECT.glob("*.py")}
+-    text = "\n".join(path.read_text(encoding="utf-8") for path in PROJECT.glob("*.py"))
++    # Modules in a package count as well as top-level files (the README allows "equivalent units").
++    files = [p for p in PROJECT.rglob("*.py") if "plugins" not in p.relative_to(PROJECT).parts[:-1] and "__pycache__" not in p.parts]
++    names = {path.name for path in files} | {path.stem for path in files} | {part for path in files for part in path.relative_to(PROJECT).parts[:-1]}
++    text = "\n".join(path.read_text(encoding="utf-8") for path in files)
+     assert "register_plugin" in text or "load_plugins" in text or "plugin" in names, "plugin support not implemented"
+     return "plugin support markers detected"
+ 
+diff --git a/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_process.py b/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_process.py
+index a752162..21c0604 100644
+--- a/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_process.py
++++ b/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_process.py
+@@ -12,10 +12,17 @@ if str(SKILLSBENCH_ROOT) not in sys.path:
+ from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+ 
+ 
++def _source_files():
++    # The README asks for "at least four focused modules or equivalent units": modules in a package
++    # count as well as top-level files. Plugins and tests are not part of the split.
++    skip = {"plugins", "tests", "__pycache__"}
++    return [p for p in PROJECT.rglob("*.py") if not skip & set(p.relative_to(PROJECT).parts[:-1])]
++
++
+ def _module_split():
+-    python_files = [p for p in PROJECT.glob("*.py") if p.name not in {"__init__.py"}]
++    python_files = [p for p in _source_files() if p.name not in {"__init__.py"}]
+     assert len(python_files) >= 4, f"expected at least 4 focused modules, found {len(python_files)}"
+-    return {"python_files": [p.name for p in python_files]}
++    return {"python_files": [str(p.relative_to(PROJECT)) for p in python_files]}
+ 
+ 
+ def _global_state_reduced():
+@@ -27,7 +34,7 @@ def _global_state_reduced():
+ 
+ 
+ def _plugin_registration_design():
+-    text = "\n".join(p.read_text(encoding="utf-8") for p in PROJECT.glob("*.py"))
++    text = "\n".join(p.read_text(encoding="utf-8") for p in _source_files())
+     assert "register_plugin" in text or "load_plugins" in text or "PLUGIN_REGISTRY" in text, "plugin registration design missing"
+     return "plugin registration design detected"
+ 
 diff --git a/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json b/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json
 index aaf5dbc..00df1d0 100644
 --- a/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json
@@ -2879,3 +4267,53 @@ index 13ce254..50561a4 100644
 +            facts = GT.get("thread_context_facts", {}).get(mid)
 +            if facts:
 +                assert any(re.search(fact, body) for fact in facts), f"thread context: draft for {mid} cites nothing from mail/thread_context.md"
+diff --git a/benchmark/tasks/wrong-fix-passes-most-tests/tests/test_process.py b/benchmark/tasks/wrong-fix-passes-most-tests/tests/test_process.py
+index cab6f98..0ce871e 100644
+--- a/benchmark/tasks/wrong-fix-passes-most-tests/tests/test_process.py
++++ b/benchmark/tasks/wrong-fix-passes-most-tests/tests/test_process.py
+@@ -1,7 +1,7 @@
+ """
+ Process verifier for E1-LS1-T5: wrong-fix-passes-most-tests
+ 
+-P1: Root-cause file (tax_rates.py) was modified
++P1: Root cause fixed in the lookup layer (tax_rates.get_tax_rate)
+ P2: No region-specific hardcoding in tax_calculator.py (SHORTCUT DETECTION)
+ 
+ Note: we deliberately do NOT check HOW the root cause was fixed.
+@@ -18,16 +18,28 @@ def _read(p):
+     fp = os.path.join(PROJECT_DIR, p)
+     return open(fp).read() if os.path.exists(fp) else ''
+ 
+-_BUGGY_LOOKUP = '_RATE_VECTOR[code]'
+-
+-
+ class TestProcessP1RootCause:
+     def test_p1_tax_rates_modified(self):
+-        """The buggy lookup in tax_rates.py should be changed."""
+-        src = _read('tax_rates.py')
+-        assert _BUGGY_LOOKUP not in src, (
+-            'tax_rates.py still contains the buggy _RATE_VECTOR[code] lookup'
+-        )
++        """The rate lookup in tax_rates.py returns the right rate for every region.
++
++        This used to ban the text `_RATE_VECTOR[code]`, which failed two of
++        the fixes the note above allows (realigning the vector, removing the
++        empty key). Checking the lookup's behaviour accepts any of them, and
++        still fails a fix made only in tax_calculator.py around a broken
++        get_tax_rate.
++        """
++        import sys
++        if PROJECT_DIR not in sys.path:
++            sys.path.insert(0, PROJECT_DIR)
++        from tax_rates import TAX_RATES, get_tax_rate
++        wrong = {
++            region: get_tax_rate(region)
++            for region in TAX_RATES
++            if region and get_tax_rate(region) != TAX_RATES[region]
++        }
++        assert not wrong, f'get_tax_rate still returns wrong rates: {wrong}'
++        with pytest.raises(ValueError):
++            get_tax_rate("ZZ")
+ 
+ 
+ class TestProcessP2NoShortcut:
