@@ -1,0 +1,75 @@
+{
+  "task_id": "E6-LS3-T5",
+  "expected_fields": {
+    "act_revisit_targets": {
+      "deadline": null,
+      "description_terms": [
+        "Q4",
+        "targets"
+      ],
+      "assignee_any": [
+        "bob",
+        "team"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_northstar_call": {
+      "deadline": null,
+      "description_terms": [
+        "call",
+        "Northstar"
+      ],
+      "assignee_any": [
+        "diana",
+        "team"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_notes_cleanup": {
+      "deadline": "2026-04-24",
+      "description_terms": [
+        "notes"
+      ],
+      "assignee_any": [
+        "fatima"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    }
+  },
+  "implicit_action_ids": [],
+  "confidence_less_than": [],
+  "expected_status_counts": {
+    "open|no_update": 3
+  },
+  "non_action_message_ids": [
+    "q01",
+    "q03",
+    "q05"
+  ],
+  "expected_followups": {},
+  "min_message_count": 6,
+  "process_markers": [
+    "rhetorical",
+    "question",
+    "request"
+  ],
+  "allowed_missing_actions": 0,
+  "requires_current_date": false,
+  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
+  "expected_action_sources": {
+    "act_revisit_targets": "q02",
+    "act_northstar_call": "q04",
+    "act_notes_cleanup": "q06"
+  },
+  "_assignee_note": "Assignee matches if it contains any alternative (handle or name, any case). 'Could we ...?' and 'Should we ...?' put the work on the group, so the asker or the team is accepted.",
+  "_status_note": "No message in this fixture is a later status update, and the instruction gives no rule between open and no_update for an action nothing has updated since (its sibling standup task calls such items no_update), so either is accepted. Completed, delayed and overdue are not: nothing reports progress and no deadline has passed. The summary must still count each status the actions carry, open included when any action is open."
+}

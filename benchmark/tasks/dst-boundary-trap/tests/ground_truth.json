@@ -1,0 +1,37 @@
+{
+  "task_id": "E6-LS4-T5",
+  "min_participant_count": 2,
+  "expected_meeting_ids": [],
+  "required_start_utc": [],
+  "forbidden_start_utc": [],
+  "expected_local_times": [
+    "EDT",
+    "GMT",
+    "4[- ]hours?"
+  ],
+  "requires_scores": true,
+  "expected_scores": {
+    "@top": 2
+  },
+  "expected_soft_preferences_met": {
+    "@top": 0
+  },
+  "expected_reason_terms": {},
+  "expected_preference_breakdown": {},
+  "process_markers": [
+    [
+      "zoneinfo",
+      "pytz",
+      "dateutil"
+    ]
+  ],
+  "_answer_note": "On 2023-03-15 New York is EDT (UTC-4) and London GMT, so a 1-hour slot inside both 09:00-17:00 days starts between 13:00Z and 16:00Z. Any such top slot is accepted; the old key looked it up by the slot id 'dst_safe', which no input gives, and required 14:00Z to be listed, which the instruction never asks for.",
+  "top_start_window_utc": [
+    "2023-03-15T13:00:00Z",
+    "2023-03-15T16:00:00Z"
+  ],
+  "_local_times_note": "Case-insensitive regexes; '4[- ]hours?' accepts the request's '4 hours' and the instruction's '4-hour'. The top recommendation's local_times must also show each participant's local clock time with the zone abbreviation that zoneinfo gives (EDT, GMT), and none of the fixed-offset signs in top_local_times_forbidden.",
+  "top_local_times_zoneinfo": true,
+  "top_local_times_forbidden": "\\bEST\\b|UTC-0?5(?::?00)?\\b|\\b5[- ]hours?",
+  "_process_note": "The instruction requires local times computed with real IANA time zones; the code must use an IANA time-zone library (zoneinfo, pytz or dateutil). The words 'DST' and 'not fixed offset' are not required in code."
+}

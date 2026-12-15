@@ -6,7 +6,7 @@ AmpUp
 
 Technical report and data release · December 2026
 
-This repository is a set of corrections on top of the original SkillEvolBench repository, [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench), released with the paper [SkillEvolBench](https://arxiv.org/abs/2605.24117) (Lei et al., 2026). It holds a patch against that repository at commit `9e3daa3` that corrects the tests of 44 tasks, not a copy of the original code. Every instruction, starter file, baseline and script is unchanged. [Using this repository](#using-this-repository) shows how to build it.
+This repository is a set of corrections on top of the original SkillEvolBench repository, [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench), released with the paper [SkillEvolBench](https://arxiv.org/abs/2605.24117) (Lei et al., 2026). It corrects the tests of 44 tasks, and ships the corrected benchmark two ways: as a full copy in `benchmark/`, and as a patch against that repository at commit `9e3daa3`. It does not include the original runner code. Every instruction, starter file, baseline and script is unchanged. [Using this repository](#using-this-repository) shows how to build it.
 
 ## Abstract
 
@@ -248,14 +248,44 @@ In `skillevolbench/baselines/runtime.py`, `BaselineRuntime.switch_env` swaps eac
 
 ## Using this repository
 
-This repository holds only our changes, not the original code. The corrected tests are one patch, `patches/skillevolbench-2.0.patch`, made against commit `9e3daa3` of [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench). To build SkillEvolBench 2.0:
+| Path | What it holds |
+|---|---|
+| `benchmark/` | The corrected benchmark: all 180 tasks and the seed skills, laid out exactly like `benchmark/` in the original repository. |
+| `patches/skillevolbench-2.0.patch` | The same corrections as one patch against the original repository at commit `9e3daa3`. |
+| `scripts/apply.sh` | Builds a full working copy of SkillEvolBench 2.0 from the original repository and the patch. |
+| `docs/CHANGES.md`, `docs/audit/` | Every change, and the audit behind it. |
+| `results/ampup/` | AmpUp's per-task results on the original exam and on SkillEvolBench 2.0. |
+
+### Get the corrected dataset
+
+**Option 1: use the copy in this repository.** `benchmark/` is SkillEvolBench 2.0, ready to use. To run it, put it in place of `benchmark/` in a checkout of the original repository:
 
 ```bash
+git clone https://github.com/AIoT-MLSys-Lab/SkillEvolBench.git
 git clone https://github.com/A79-ai/skillevolbench-2.0.git
-skillevolbench-2.0/scripts/apply.sh SkillEvolBench-2.0
+cd SkillEvolBench
+git checkout 9e3daa3
+rm -rf benchmark
+cp -R ../skillevolbench-2.0/benchmark benchmark
 ```
 
-The script clones the original repository, checks out `9e3daa3` and applies the patch. Installation and run commands are then the same as in the original release. Every change is listed in [docs/CHANGES.md](docs/CHANGES.md), with the audit behind it in [docs/audit](docs/audit). AmpUp's per-task results on both exams are in [results/ampup](results/ampup).
+**Option 2: apply the patch yourself.** This gives the same files and keeps every change visible in git:
+
+```bash
+git clone https://github.com/AIoT-MLSys-Lab/SkillEvolBench.git
+git clone https://github.com/A79-ai/skillevolbench-2.0.git
+cd SkillEvolBench
+git checkout 9e3daa3
+git apply --check ../skillevolbench-2.0/patches/skillevolbench-2.0.patch   # prints nothing if it applies cleanly
+git apply ../skillevolbench-2.0/patches/skillevolbench-2.0.patch
+git status   # 105 changed and 3 new test files
+```
+
+`scripts/apply.sh SkillEvolBench-2.0` runs these steps for you and leaves the result in `SkillEvolBench-2.0/`.
+
+The patch is made against commit `9e3daa3`. It may not apply to later commits of the original repository. Both options give identical files: we check that applying the patch to `9e3daa3` reproduces `benchmark/` byte for byte.
+
+Once the corrected benchmark is in place, installation and run commands are the same as in the original release.
 
 This is an independent release by AmpUp. It is not affiliated with or endorsed by the authors of SkillEvolBench.
 

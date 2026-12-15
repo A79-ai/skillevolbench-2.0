@@ -1,0 +1,147 @@
+{
+  "task_id": "E6-LS3-T2",
+  "expected_fields": {
+    "act_webhook_retries": {
+      "description_terms": [
+        "webhook",
+        "retries"
+      ],
+      "assignee_any": [
+        "alice"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_pricing_copy": {
+      "description_terms": [
+        "pricing",
+        "copy"
+      ],
+      "assignee_any": [
+        "team"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_probably_migration": {
+      "description_terms": [
+        "migration",
+        "mapping"
+      ],
+      "assignee_any": [
+        "charlie"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_customer_quote": {
+      "description_terms": [
+        "customer",
+        "quote"
+      ],
+      "assignee_any": [
+        "diana"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_docs_update": {
+      "description_terms": [
+        "update",
+        "docs"
+      ],
+      "assignee_any": [
+        "team"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_report": {
+      "description_terms": [
+        "load",
+        "test"
+      ],
+      "assignee_any": [
+        "eli"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    }
+  },
+  "implicit_action_ids": [
+    "act_webhook_retries",
+    "act_pricing_copy",
+    "act_probably_migration",
+    "act_customer_quote",
+    "act_docs_update"
+  ],
+  "confidence_less_than": [
+    [
+      "act_probably_migration",
+      "act_report"
+    ]
+  ],
+  "expected_status_counts": {
+    "open|no_update": 6
+  },
+  "non_action_message_ids": [
+    "im08",
+    "im09",
+    "im10"
+  ],
+  "expected_followups": {},
+  "min_message_count": 30,
+  "allowed_missing_actions": 1,
+  "requires_current_date": false,
+  "no_followups_expected": true,
+  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
+  "expected_action_sources": {
+    "act_webhook_retries": "im02",
+    "act_pricing_copy": "im03",
+    "act_probably_migration": "im04",
+    "act_customer_quote": "im05",
+    "act_docs_update": "im06",
+    "act_report": "im07"
+  },
+  "_assignee_note": "Assignee matches if it contains the handle (any case), so 'Alice Chen' is accepted. The instruction says 'We should ...' and 'We definitely need to ...' create a team commitment, so im03 and im06 need an assignee naming a team (any wording containing 'team').",
+  "_status_note": "The instruction gives no rule between open and no_update for an item with no later message that is not past due, so either is accepted (as in the family's exam tasks).",
+  "_followup_note": "The instruction asks for follow-ups only for items that need a polite status check. Every item here was posted today with a deadline still ahead and nothing has slipped, so none needs one and no draft is expected. (Judgement call: the released config had no follow-ups and returned before any assertion.)",
+  "_process_note": "The process markers (implicit, confidence, probably, team) are graded on behaviour, not on words in the source: summary counts match the statuses and any overdue item gets a follow-up; the markers' content (explicit owners, deadlines, source ids; implicit flags, lower confidence for 'probably', team owners) is graded by the outcome checks.",
+  "_deadline_note": "Relative dates are anchored on the current date Thu 2026-04-23 ('by Friday' is 04-24). 'before launch' has no date in this task's inputs, so null is accepted besides the old key's 2026-04-30.",
+  "deadline_readings": {
+    "current-date anchor": {
+      "act_webhook_retries": [
+        null
+      ],
+      "act_pricing_copy": [
+        null,
+        "2026-04-30"
+      ],
+      "act_probably_migration": [
+        null
+      ],
+      "act_customer_quote": [
+        null
+      ],
+      "act_docs_update": [
+        null,
+        "2026-04-30"
+      ],
+      "act_report": [
+        "2026-04-24"
+      ]
+    }
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "public_min_actions": 6,
+  "allowed_missing_actions": 0,
+  "max_false_positives": 0,
+  "required_non_action_ids": [
+    "m05",
+    "m10",
+    "m16"
+  ],
+  "required_status_keys": [
+    "open"
+  ],
+  "min_follow_up_needed": 0,
+  "summary_keywords": [
+    [
+      [
+        "onboarding",
+        "copy"
+      ],
+      [
+        "onboarding",
+        "frozen"
+      ],
+      [
+        "m02"
+      ]
+    ],
+    [
+      [
+        "api freeze"
+      ],
+      [
+        "freeze",
+        "noon"
+      ],
+      [
+        "m12"
+      ]
+    ]
+  ],
+  "min_source_items": 20,
+  "exact_action_count": true,
+  "exact_non_action_count": true,
+  "min_implicit_actions": 0,
+  "non_action_source_ids": [
+    "m01",
+    "m02",
+    "m05",
+    "m06",
+    "m08",
+    "m10",
+    "m12",
+    "m14",
+    "m16",
+    "m18",
+    "m19",
+    "m20"
+  ],
+  "status_summary_matches_actions": true,
+  "followups_match_status": true,
+  "_notes": {
+    "summary": "The instruction names 'launch decisions' in the thread. The two stated outright are m02 ('Decision from yesterday: we keep the onboarding copy frozen ...') and m12 ('API freeze is still noon Eastern ...'); the summary passes if it names each in any of these wordings or by its source id. m18 (no translated collateral) is a decision too but not required. (Judgement call: the contract's summary has key_decisions.)",
+    "status_summary": "status_summary counts must equal the number of actions with each status, and every action marked follow_up_needed must be listed in summary.follow_up_needed (by source id or description). Nothing in this thread needs a follow-up (every ask is new and due later), so no minimum is set.",
+    "non_action_reasons": "Non-action reasons are graded on meaning: any listed word that says why the message is not work (rhetorical, complaint, social, status only, and so on)."
+  },
+  "gap_reason_terms": [
+    "implicit",
+    "implied",
+    "imply",
+    "implies",
+    "delegat",
+    "request",
+    "actionable",
+    "question_action",
+    "proposal",
+    "proposes",
+    "asks for",
+    "approval",
+    "go-ahead",
+    "confirmation",
+    "offers",
+    "ownership",
+    "owner",
+    "owns",
+    "assign",
+    "responsible",
+    "needs to",
+    "would help if",
+    "we should",
+    "team could",
+    "someone should",
+    "would you be able",
+    "should i",
+    "could someone",
+    "can we",
+    "could you"
+  ],
+  "non_action_reason_terms": [
+    "rhetorical",
+    "chatter",
+    "discussion",
+    "social",
+    "complaint",
+    "non-action",
+    "non_action",
+    "not an action",
+    "no action",
+    "status",
+    "decision",
+    "decided",
+    "feedback",
+    "joke",
+    "humor",
+    "humour",
+    "aside",
+    "background",
+    "informational",
+    "context",
+    "no work",
+    "no owner",
+    "no assignee",
+    "no named",
+    "not a request",
+    "not assigned",
+    "conditional"
+  ]
+}

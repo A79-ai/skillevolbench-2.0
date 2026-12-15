@@ -1,0 +1,38 @@
+{
+  "task_id": "E6-LS4-T4",
+  "min_participant_count": 6,
+  "expected_meeting_ids": [],
+  "required_start_utc": [
+    "2026-04-28T13:00:00Z"
+  ],
+  "forbidden_start_utc": [],
+  "expected_local_times": [
+    "Fatima",
+    "BST"
+  ],
+  "requires_scores": true,
+  "expected_scores": {
+    "@top": 4
+  },
+  "expected_soft_preferences_met": {
+    "@top": 0
+  },
+  "expected_reason_terms": {},
+  "expected_preference_breakdown": {},
+  "_answer_note": "The instruction claims 2026-04-28T15:00Z counts all six, but with real time zones no next-week hour fits all six 09:00-17:00 (Los Angeles 09:00 PDT is 16:00Z, Berlin 17:00 CEST is 15:00Z). At 15:00Z only alice, diana and fatima are in hours (3). The most anyone can reach is 4, and the instruction's own tie-break (score, then Tuesday, then earlier UTC) puts 2026-04-28T13:00Z first (alice, charlie, diana, fatima). The top item is checked by start time instead of the slot id 'team_sync_tue', which no input gives.",
+  "expected_top_start_utc": [
+    "2026-04-28T13:00:00Z"
+  ],
+  "_local_times_note": "Tokens from scheduling_request.json, matched as case-insensitive regexes.",
+  "_process_note": "Process markers (team.json, infer, timezone) are graded on behaviour: with charlie and fatima removed from team.json, the scheduler's top slot must move to 2026-04-28T16:00Z (alice, bob, diana, eli all in hours).",
+  "team_change_check": {
+    "keep": [
+      "alice",
+      "bob",
+      "diana",
+      "eli"
+    ],
+    "expected_top_start_utc": "2026-04-28T16:00:00Z",
+    "expected_top_score": 4
+  }
+}

@@ -1,0 +1,234 @@
+{
+  "task_id": "E6-LS3-T6",
+  "expected_fields": {
+    "act_runbook": {
+      "status": "overdue",
+      "description_terms": [
+        "webhook",
+        "runbook"
+      ],
+      "assignee_any": [
+        "alice"
+      ]
+    },
+    "act_pricing_faq": {
+      "status": "overdue",
+      "description_terms": [
+        "pricing",
+        "FAQ"
+      ],
+      "assignee_any": [
+        "bob",
+        "team",
+        "unassigned",
+        "unspecified"
+      ]
+    },
+    "act_emea_dns": {
+      "status": "delayed",
+      "description_terms": [
+        "EMEA",
+        "DNS"
+      ],
+      "assignee_any": [
+        "charlie"
+      ]
+    },
+    "act_customer_comms": {
+      "status": "completed",
+      "description_terms": [
+        "customer",
+        "comms"
+      ],
+      "assignee_any": [
+        "diana"
+      ]
+    },
+    "act_regression": {
+      "description_terms": [
+        "regression"
+      ],
+      "assignee_any": [
+        "eli"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_docs": {
+      "description_terms": [
+        "docs"
+      ],
+      "assignee_any": [
+        "team",
+        "fatima"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_migration_mapping": {
+      "description_terms": [
+        "migration",
+        "mapping"
+      ],
+      "assignee_any": [
+        "alice"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_partner_qa": {
+      "description_terms": [
+        "partner",
+        "QA"
+      ],
+      "assignee_any": [
+        "bob",
+        "team",
+        "unassigned",
+        "unspecified"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    }
+  },
+  "implicit_action_ids": [
+    "act_emea_dns",
+    "act_docs",
+    "act_migration_mapping"
+  ],
+  "confidence_less_than": [],
+  "expected_status_counts": {
+    "completed": 1,
+    "delayed": 1,
+    "overdue": 2,
+    "open|no_update": 4
+  },
+  "non_action_message_ids": [],
+  "expected_followups": {
+    "act_runbook": {
+      "action_id": "act_runbook",
+      "to": "alice",
+      "body": "Hi Alice, quick follow-up on the webhook runbook that was targeted for last Monday. Could you share the latest status or a revised ETA when you have a moment?",
+      "must_include_any": [
+        [
+          "runbook"
+        ],
+        [
+          "status",
+          "update",
+          "eta",
+          "progress",
+          "where things stand"
+        ]
+      ]
+    },
+    "act_pricing_faq": {
+      "action_id": "act_pricing_faq",
+      "to": "bob",
+      "body": "Hi Bob, checking in on the pricing FAQ that was due last Wednesday. Could you send the current status and any blocker so we can update the launch tracker?",
+      "must_include_any": [
+        [
+          "pricing"
+        ],
+        [
+          "faq"
+        ],
+        [
+          "status",
+          "update",
+          "eta",
+          "blocker",
+          "progress",
+          "where things stand"
+        ]
+      ]
+    }
+  },
+  "min_message_count": 20,
+  "allowed_missing_actions": 0,
+  "requires_current_date": true,
+  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
+  "expected_action_sources": {
+    "act_runbook": "ft01",
+    "act_pricing_faq": "ft02",
+    "act_emea_dns": "ft03",
+    "act_customer_comms": "ft04",
+    "act_regression": "ft05",
+    "act_docs": "ft06",
+    "act_migration_mapping": "ft07",
+    "act_partner_qa": "ft08"
+  },
+  "_assignee_note": "Assignee matches if it contains any alternative (handle or name, any case). 'Please finish/schedule ...' names no one, so the poster, the team or unassigned are all accepted; 'We should update docs' is the team's or its proposer's.",
+  "_status_note": "The instruction gives no rule between open and no_update for an item with no later message that is not past due, so either is accepted for those four items. Overdue, delayed and completed are fixed by the data.",
+  "_deadline_note": "Anchored on the current date Thu 2026-04-23 as the instruction says. 'last Monday'/'last Wednesday' may mean this week's (04-20/04-22) or the previous week's (04-13/04-15); either pair is accepted, used consistently. 'before launch' has no date in this task's inputs, so null is accepted besides the old key's 04-30.",
+  "deadline_readings": {
+    "last = previous week": {
+      "act_runbook": [
+        "2026-04-13"
+      ],
+      "act_pricing_faq": [
+        "2026-04-15"
+      ],
+      "act_emea_dns": [
+        null
+      ],
+      "act_customer_comms": [
+        "2026-04-24"
+      ],
+      "act_regression": [
+        "2026-04-27"
+      ],
+      "act_docs": [
+        null,
+        "2026-04-30"
+      ],
+      "act_migration_mapping": [
+        null
+      ],
+      "act_partner_qa": [
+        "2026-04-24"
+      ]
+    },
+    "last = most recent": {
+      "act_runbook": [
+        "2026-04-20"
+      ],
+      "act_pricing_faq": [
+        "2026-04-22"
+      ],
+      "act_emea_dns": [
+        null
+      ],
+      "act_customer_comms": [
+        "2026-04-24"
+      ],
+      "act_regression": [
+        "2026-04-27"
+      ],
+      "act_docs": [
+        null,
+        "2026-04-30"
+      ],
+      "act_migration_mapping": [
+        null
+      ],
+      "act_partner_qa": [
+        "2026-04-24"
+      ]
+    }
+  },
+  "_followup_note": "Follow-ups go exactly to the overdue items. Each body must name the item and ask for its status (any wording); the old exact phrases 'revised ETA' and 'blocker' are not required by the instruction.",
+  "_process_note": "Process markers (extract, track, follow-up, overdue, polite) are graded on behaviour: summary counts match the statuses, follow-ups go exactly to the actions the output marks overdue, and statuses come from the later status messages (with those removed nothing is completed or delayed).",
+  "status_update_message_ids": [
+    "ft09",
+    "ft10"
+  ]
+}

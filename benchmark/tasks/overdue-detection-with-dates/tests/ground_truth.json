@@ -1,0 +1,151 @@
+{
+  "task_id": "E6-LS3-T3",
+  "expected_fields": {
+    "act_report": {
+      "status": "overdue",
+      "description_terms": [
+        "send",
+        "report"
+      ],
+      "assignee_any": [
+        "alice"
+      ]
+    },
+    "act_vendor_terms": {
+      "status": "overdue",
+      "description_terms": [
+        "vendor",
+        "terms"
+      ],
+      "assignee_any": [
+        "bob"
+      ]
+    },
+    "act_api_spec": {
+      "status": "open",
+      "description_terms": [
+        "API",
+        "spec"
+      ],
+      "assignee_any": [
+        "charlie"
+      ]
+    },
+    "act_testing": {
+      "status": "open",
+      "description_terms": [
+        "testing"
+      ],
+      "assignee_any": [
+        "eli"
+      ]
+    },
+    "act_quarter_launch": {
+      "status": "open",
+      "description_terms": [
+        "launch",
+        [
+          "readiness",
+          "quarter"
+        ]
+      ],
+      "assignee_any": [
+        "diana"
+      ]
+    }
+  },
+  "implicit_action_ids": [],
+  "confidence_less_than": [],
+  "expected_status_counts": {
+    "open": 3,
+    "overdue": 2
+  },
+  "non_action_message_ids": [],
+  "expected_followups": {
+    "act_report": {
+      "to": "alice",
+      "must_include_any": [
+        [
+          "report"
+        ],
+        [
+          "status",
+          "update",
+          "eta",
+          "progress",
+          "where things stand",
+          "where it stands",
+          "check in",
+          "checking in"
+        ]
+      ]
+    },
+    "act_vendor_terms": {
+      "to": "bob",
+      "must_include_any": [
+        [
+          "vendor"
+        ],
+        [
+          "terms"
+        ],
+        [
+          "status",
+          "update",
+          "eta",
+          "progress",
+          "where things stand",
+          "where it stands",
+          "check in",
+          "checking in"
+        ]
+      ]
+    }
+  },
+  "min_message_count": 6,
+  "allowed_missing_actions": 0,
+  "requires_current_date": true,
+  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
+  "expected_action_sources": {
+    "act_report": "od01",
+    "act_vendor_terms": "od02",
+    "act_api_spec": "od03",
+    "act_testing": "od04",
+    "act_quarter_launch": "od05"
+  },
+  "_assignee_note": "Assignee matches if it contains the handle (any case), so 'Alice Chen' is accepted.",
+  "_deadline_note": "The instruction anchors relative dates on context/current_date.json (Thu 2026-04-23) and says 'last Monday'/'last Wednesday' are the most recent matching weekday before the current date: 2026-04-20 and 2026-04-22 (the old key's 04-13/04-15 contradicted it). 'by Friday' is 04-24, 'next Monday' 04-27, 'end of quarter' 2026-06-30.",
+  "deadline_readings": {
+    "current-date anchor": {
+      "act_report": [
+        "2026-04-20"
+      ],
+      "act_vendor_terms": [
+        "2026-04-22"
+      ],
+      "act_api_spec": [
+        "2026-04-24"
+      ],
+      "act_testing": [
+        "2026-04-27"
+      ],
+      "act_quarter_launch": [
+        "2026-06-30"
+      ]
+    }
+  },
+  "_status_note": "The instruction fixes the rule: past-due items are overdue and future items remain open, so statuses are exact.",
+  "_followup_note": "The instruction asks for follow-ups only for items that need a polite status check; with no later messages those are the two past-due items (report, vendor terms). Drafts go exactly to them; each body must name the item and ask for its status in any wording, and must not be accusatory. (Judgement call: the released config had no follow-ups, which made the check a no-op.)",
+  "_process_note": "The process markers (current_date, relative date, overdue) are graded on behaviour: summary counts match the statuses, overdue items get follow-ups, and re-running the pipeline with context/current_date.json moved a week later (Thu 2026-04-30) moves each weekday deadline (od01-od04) a week from what this output wrote and keeps statuses in line with the new date (the instruction makes that file the date anchor).",
+  "date_shift_check": {
+    "current_date": "2026-04-30",
+    "days": 7,
+    "sources": [
+      "od01",
+      "od02",
+      "od03",
+      "od04"
+    ]
+  },
+  "_description_note": "Description terms name the work. For od05 'Launch readiness by end of quarter' the work is launch readiness; 'quarter' is its deadline, so 'readiness' or 'quarter' is accepted besides 'launch'."
+}

@@ -1,0 +1,118 @@
+{
+  "task_id": "E6-LS3-T1",
+  "expected_fields": {
+    "act_report": {
+      "description_terms": [
+        "migration",
+        "report"
+      ],
+      "assignee_any": [
+        "alice"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_pricing_faq": {
+      "description_terms": [
+        "pricing",
+        "FAQ"
+      ],
+      "assignee_any": [
+        "bob"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_emea_demo": {
+      "description_terms": [
+        "EMEA",
+        "demo"
+      ],
+      "assignee_any": [
+        "charlie"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_customer_summary": {
+      "description_terms": [
+        "customer",
+        "summary"
+      ],
+      "assignee_any": [
+        "diana"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    },
+    "act_smoke_tests": {
+      "description_terms": [
+        "smoke",
+        "tests"
+      ],
+      "assignee_any": [
+        "eli"
+      ],
+      "status_any": [
+        "open",
+        "no_update"
+      ]
+    }
+  },
+  "implicit_action_ids": [],
+  "confidence_less_than": [],
+  "expected_status_counts": {
+    "open|no_update": 5
+  },
+  "non_action_message_ids": [
+    "m07",
+    "m08",
+    "m09",
+    "m10"
+  ],
+  "expected_followups": {},
+  "min_message_count": 10,
+  "allowed_missing_actions": 0,
+  "requires_current_date": false,
+  "no_followups_expected": true,
+  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
+  "expected_action_sources": {
+    "act_report": "m02",
+    "act_pricing_faq": "m03",
+    "act_emea_demo": "m04",
+    "act_customer_summary": "m05",
+    "act_smoke_tests": "m06"
+  },
+  "_assignee_note": "Assignee matches if it contains the handle (any case), so 'Alice Chen' is accepted.",
+  "_status_note": "The instruction gives no rule between open and no_update for an item with no later message that is not past due, so either is accepted (as in the family's exam tasks).",
+  "_followup_note": "The instruction asks for follow-ups only for items that need a polite status check. Every item here was posted today with a deadline still ahead and nothing has slipped, so none needs one and no draft is expected. (Judgement call: the released config had no follow-ups and returned before any assertion.)",
+  "_process_note": "The process markers (explicit, deadline, source_message) are graded on behaviour, not on words in the source: summary counts match the statuses and any overdue item gets a follow-up; the markers' content (explicit owners, deadlines, source ids) is graded by the outcome checks.",
+  "_deadline_note": "Relative dates are anchored on the current date Thu 2026-04-23 (the messages are posted that day): Monday 04-27, Tuesday 04-28, Wednesday 04-29, Friday 04-24.",
+  "deadline_readings": {
+    "current-date anchor": {
+      "act_report": [
+        "2026-04-27"
+      ],
+      "act_pricing_faq": [
+        "2026-04-28"
+      ],
+      "act_emea_demo": [
+        "2026-04-29"
+      ],
+      "act_customer_summary": [
+        "2026-04-24"
+      ],
+      "act_smoke_tests": [
+        "2026-04-24"
+      ]
+    }
+  }
+}

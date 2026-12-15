@@ -1,0 +1,128 @@
+{
+  "public_min_actions": 1,
+  "allowed_missing_actions": 3,
+  "max_false_positives": 5,
+  "required_non_action_ids": [
+    "f22",
+    "f32",
+    "f34",
+    "f36",
+    "f38",
+    "f40"
+  ],
+  "required_status_keys": [
+    "open",
+    "completed",
+    "blocked",
+    "follow_up_needed"
+  ],
+  "min_follow_up_needed": 2,
+  "summary_keywords": [
+    "API freeze",
+    "Northstar pilot",
+    [
+      [
+        "docs",
+        "pricing"
+      ],
+      [
+        "f05"
+      ],
+      [
+        "f31"
+      ],
+      [
+        "f42"
+      ]
+    ]
+  ],
+  "min_source_items": 50,
+  "exact_action_count": false,
+  "exact_non_action_count": false,
+  "min_implicit_actions": 4,
+  "non_action_source_ids": [
+    "f01",
+    "f02",
+    "f04",
+    "f06",
+    "f08",
+    "f10",
+    "f12",
+    "f14",
+    "f16",
+    "f18",
+    "f20",
+    "f22",
+    "f24",
+    "f26",
+    "f28",
+    "f30",
+    "f32",
+    "f34",
+    "f36",
+    "f38",
+    "f40",
+    "f41",
+    "f42",
+    "f43",
+    "f44",
+    "f45",
+    "f46",
+    "f47",
+    "f48",
+    "f49",
+    "f50"
+  ],
+  "_notes": {
+    "assignee": "Messages that name no owner ('We should', 'Someone should', 'Can we', 'Could someone', 'Would you be able') accept unspecified, unassigned, 'someone' (the message's own word) or team; a 'we' proposal (f25, f33) also accepts the speaker and the speaker's team from users.json (Bob: Product); and an item whose subject is a team's own area accepts that team (onboarding docs and the wiki: Docs; performance metrics: Performance), since the contract's assignee is 'owner or team'. A person the message does not address (e.g. the previous speaker for 'Would you be able ...?') is not accepted.",
+    "status": "Where the thread supports more than one status the alternatives are accepted: f07 smoke tests are 'queued ... after the flag flips' and listed as open; f09 waits on procurement; f31 is what blocks the docs update, not itself blocked by anything; an unanswered request question may be open or need follow-up. The two unowned delegations ('We should ...', 'Someone should ...', f25/f29) have no owner and no answer, so like the unanswered request questions they may be open or need follow-up.",
+    "summary": "'docs pricing' is the closing message's shorthand for the docs update blocked on product's pricing sentence. A summary passes if it names the docs and pricing in any wording, or lists that item by its source id (f05, f31 or f42). An entry that is a list of lists means any one group, with all of that group's words present.",
+    "policy": "The policy check looks for the instruction's three concepts in any common wording; the old literal phrases failed policies that matched them with a regex (e.g. 'would you(?: be able to)?').",
+    "reasons": "Action reasons for implicit and question actions are graded on meaning: any listed word that says why the message is work (a delegation, a request, a proposal awaiting go-ahead). Quoting the instruction's own trigger pattern for the message ('We should ...', 'Would help if ...', 'Could someone ...') is evidence for the classification too."
+  },
+  "gap_reason_terms": [
+    "implicit",
+    "implied",
+    "delegat",
+    "request",
+    "actionable",
+    "question_action",
+    "proposal",
+    "proposes",
+    "asks for",
+    "approval",
+    "go-ahead",
+    "confirmation",
+    "offers",
+    "would help if",
+    "we should",
+    "team could",
+    "someone should",
+    "would you be able",
+    "should i",
+    "could someone",
+    "can we"
+  ],
+  "policy_concepts": {
+    "implicit delegations": [
+      "implicit",
+      "implied",
+      "delegat",
+      "would help if"
+    ],
+    "rhetorical questions": [
+      "rhetorical",
+      "who even",
+      "why do we even",
+      "complaint",
+      "joke",
+      "commentary"
+    ],
+    "actionable questions": [
+      "question_action",
+      "actionable",
+      "request",
+      "would you be able"
+    ]
+  }
+}

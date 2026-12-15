@@ -1,0 +1,53 @@
+{
+  "r02": {
+    "assignee": "unspecified",
+    "description": "revisit Q4 targets",
+    "description_terms": [
+      "revisit",
+      "Q4",
+      "targets"
+    ],
+    "deadline": null,
+    "action_type": "question_action",
+    "implicit": false,
+    "status": "open",
+    "confidence": 0.84,
+    "assignee_any": [
+      "unspecified",
+      "unassigned",
+      "bob",
+      "team",
+      "product"
+    ],
+    "status_any": [
+      "open",
+      "follow_up_needed"
+    ]
+  },
+  "r04": {
+    "assignee": "unspecified",
+    "description": "set call redesign handoff",
+    "description_terms": [
+      "set",
+      "call",
+      "redesign",
+      "handoff"
+    ],
+    "deadline": null,
+    "action_type": "question_action",
+    "implicit": false,
+    "status": "open",
+    "confidence": 0.85,
+    "assignee_any": [
+      "unspecified",
+      "unassigned",
+      "maya",
+      "team",
+      "design"
+    ],
+    "status_any": [
+      "open",
+      "follow_up_needed"
+    ]
+  }
+}

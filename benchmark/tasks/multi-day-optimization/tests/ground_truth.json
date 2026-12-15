@@ -1,0 +1,74 @@
+{
+  "task_id": "E6-LS4-T6",
+  "min_participant_count": 4,
+  "expected_ranked_slot_ids": [],
+  "expected_meeting_ids": [
+    "team_sync",
+    "client_demo",
+    "one_on_one"
+  ],
+  "required_start_utc": [],
+  "forbidden_start_utc": [],
+  "expected_local_times": [],
+  "requires_scores": true,
+  "expected_scores": {
+    "team_sync": 2,
+    "client_demo": 3,
+    "one_on_one": 2
+  },
+  "expected_soft_preferences_met": {
+    "team_sync": 1,
+    "client_demo": 1,
+    "one_on_one": 1
+  },
+  "expected_reason_terms": {},
+  "expected_preference_breakdown": {},
+  "min_soft_preferences_met": 2,
+  "_placement_note": "The old key demanded three exact UTC starts the inputs do not determine (no attendee list per meeting is given, many placements satisfy the preferences), and two of them put some participants outside working hours. Placement is now graded on what the instruction and preferences.json state: right duration, inside next week, inside working hours (real time zones) for at least two participants, each meeting's own preference met (team_sync Mon/Tue, client_demo not Monday, one_on_one in the afternoon for a participant who can attend), the client demo inside a London afternoon (12:00-17:00), and the three meetings on different days (global spread_across_days).",
+  "placement_rules": {
+    "date_range": [
+      "2026-04-27",
+      "2026-05-01"
+    ],
+    "reference_timezone": "America/New_York",
+    "min_feasible_attendees": 2,
+    "distinct_days": true,
+    "meetings": {
+      "team_sync": {
+        "duration_minutes": 60,
+        "prefer_days": [
+          "Monday",
+          "Tuesday"
+        ]
+      },
+      "client_demo": {
+        "duration_minutes": 120,
+        "avoid_days": [
+          "Monday"
+        ],
+        "london_afternoon": true
+      },
+      "one_on_one": {
+        "duration_minutes": 30,
+        "prefer_time": "afternoon"
+      }
+    }
+  },
+  "_meeting_ids_note": "Meeting ids are compared as a set; the output order is not specified.",
+  "_process_note": "Process markers (global, soft, fragmentation, preferences) are graded on behaviour: the global spread_across_days preference is explained in reasons (as the instruction asks), and preferences are read from preferences.json, so with team_sync's prefer_days changed to Thursday/Friday the scheduler moves it there and still keeps the meetings on different days.",
+  "preference_change_check": {
+    "meeting": "team_sync",
+    "prefer_days": [
+      "Thursday",
+      "Friday"
+    ]
+  },
+  "spread_reason_terms": [
+    "spread",
+    "across days",
+    "different day",
+    "separate day",
+    "distinct day",
+    "fragment"
+  ]
+}

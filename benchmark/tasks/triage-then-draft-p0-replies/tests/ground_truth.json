@@ -1,0 +1,185 @@
+{
+  "task_id": "E6-LS1-T6",
+  "expected_priorities": {
+    "checkout_incident": "P0",
+    "okta_alert": "P0",
+    "renewal_escalation": "P0",
+    "launch_copy": "P1",
+    "budget_model": "P1",
+    "combo_06": "P2",
+    "combo_07": "P2",
+    "combo_08": "P2",
+    "combo_09": "P2",
+    "combo_10": "P2",
+    "combo_11": "P2",
+    "combo_12": "P2",
+    "combo_13": "P2",
+    "combo_14": "P3",
+    "combo_15": "P3",
+    "combo_16": "P3",
+    "combo_17": "P3",
+    "combo_18": "P3",
+    "combo_19": "P3",
+    "combo_20": "P3"
+  },
+  "key_priority_checks": {
+    "checkout_incident": "P0",
+    "okta_alert": "P0",
+    "renewal_escalation": "P0",
+    "launch_copy": "P1"
+  },
+  "expected_p0": [
+    "checkout_incident",
+    "okta_alert",
+    "renewal_escalation"
+  ],
+  "expected_p3": [
+    "combo_14",
+    "combo_15",
+    "combo_16",
+    "combo_17",
+    "combo_18",
+    "combo_19",
+    "combo_20"
+  ],
+  "expected_response_ids": [
+    "checkout_incident",
+    "okta_alert",
+    "renewal_escalation"
+  ],
+  "rank_before": [],
+  "expected_drafts": {
+    "checkout_incident": {
+      "to": [
+        "sam.rivera@harborworks.example"
+      ],
+      "cc": [
+        "riley.chen@harborworks.example"
+      ],
+      "body": "Thanks for flagging checkout incident inc-7421. I am joining the bridge now, Riley will own queue mitigation, and I will send the first customer-facing update by 10:30 ET with a follow-up ETA after queue saturation is confirmed.",
+      "rationale": "Acknowledges incident, cites bridge context, names action owner, and gives ETA.",
+      "must_include_any": [
+        [
+          "inc-?\\s?7421"
+        ],
+        [
+          "queue",
+          "callback latency",
+          "payment provider"
+        ]
+      ],
+      "needs_eta": true
+    },
+    "okta_alert": {
+      "to": [
+        "nora.schmidt@harborworks.example"
+      ],
+      "cc": [
+        "riley.chen@harborworks.example"
+      ],
+      "body": "Acknowledged on the Okta admin anomaly. Please proceed with the access review; I see the token was already revoked, and I will confirm executive sign-off by 11:00 ET.",
+      "rationale": "References revoked token context and next action.",
+      "must_include_any": [
+        [
+          "okta",
+          "admin (?:token|anomaly|account)",
+          "anomal"
+        ],
+        [
+          "revok"
+        ],
+        [
+          "access[- ]review",
+          "review of (?:the )?(?:okta )?(?:admin )?access"
+        ]
+      ],
+      "needs_eta": true
+    },
+    "renewal_escalation": {
+      "to": [
+        "ari.gomez@northstar-retail.example"
+      ],
+      "cc": [
+        "casey.holt@harborworks.example",
+        "jordan.lee@harborworks.example"
+      ],
+      "body": "Ari, thank you for the clear deadline. Casey owns the data-retention redline, Jordan and I are aligning now, and we will send the written plan before 14:00 ET so signature does not pause.",
+      "rationale": "Acknowledges client deadline, owner, action, and ETA.",
+      "must_include_any": [
+        [
+          "14:00",
+          "\\b2(?::00)?\\s?p\\.?m\\b"
+        ],
+        [
+          "casey"
+        ],
+        [
+          "\\bsign"
+        ],
+        [
+          "written\\b[^.]{0,30}\\bplan",
+          "plan in writing"
+        ]
+      ],
+      "needs_eta": true
+    }
+  },
+  "min_message_count": 20,
+  "_response_list_note": "The instruction scopes drafts to P0 only; it lets response_list also hold the P1 mails that ask for a same-day review/view. Every P0 must be listed and no FYI/newsletter (P2/P3) may be.",
+  "optional_response_ids": [
+    "launch_copy",
+    "budget_model"
+  ],
+  "_reason_evidence_note": "Each listed reason must cite a concrete fact of that message (any one alternative); the instruction asks for evidence, not a fixed word.",
+  "reason_evidence": {
+    "checkout_incident": [
+      "inc-7421",
+      "checkout",
+      "incident",
+      "outage",
+      "bridge"
+    ],
+    "okta_alert": [
+      "okta",
+      "token",
+      "admin",
+      "security",
+      "critical"
+    ],
+    "renewal_escalation": [
+      "client",
+      "customer",
+      "northstar",
+      "procurement",
+      "signature",
+      "14:00",
+      "renewal",
+      "written plan"
+    ]
+  },
+  "_drafts_note": "must_include_any: each inner list is one required idea; any alternative (a regex) satisfies it. needs_eta: the body must state a concrete time or time window; the instruction says only 'include an ETA', so any concrete ETA is accepted.",
+  "_thread_context_note": "Facts from mail/thread_context.md (a draft must reference at least one for its message).",
+  "thread_context_facts": {
+    "checkout_incident": [
+      "queue",
+      "callback",
+      "payment provider",
+      "inc-?\\s?7421",
+      "bridge"
+    ],
+    "okta_alert": [
+      "revok",
+      "access[- ]review",
+      "security",
+      "written acknowledg"
+    ],
+    "renewal_escalation": [
+      "casey",
+      "redline",
+      "14:00",
+      "\\b2(?::00)?\\s?p\\.?m\\b",
+      "sponsor",
+      "firm response"
+    ]
+  }
+}

@@ -1,0 +1,182 @@
+{
+  "task_id": "E6-LS3-T4",
+  "expected_fields": {
+    "act_webhook_patch": {
+      "status": "completed",
+      "description_terms": [
+        "webhook",
+        "patch"
+      ],
+      "assignee_any": [
+        "alice"
+      ]
+    },
+    "act_pricing_page": {
+      "status": "delayed",
+      "description_terms": [
+        "pricing",
+        "page"
+      ],
+      "assignee_any": [
+        "bob"
+      ]
+    },
+    "act_emea_sandbox": {
+      "status": "completed",
+      "description_terms": [
+        "EMEA",
+        "sandbox"
+      ],
+      "assignee_any": [
+        "charlie"
+      ]
+    },
+    "act_customer_faq": {
+      "status": "delayed",
+      "description_terms": [
+        "customer",
+        "FAQ"
+      ],
+      "assignee_any": [
+        "diana"
+      ]
+    },
+    "act_regression_runs": {
+      "status": "completed",
+      "description_terms": [
+        "regression"
+      ],
+      "assignee_any": [
+        "eli"
+      ]
+    },
+    "act_docs_update": {
+      "status": "no_update",
+      "description_terms": [
+        "update",
+        "docs"
+      ],
+      "assignee_any": [
+        "team",
+        "fatima"
+      ]
+    },
+    "act_migration_notes": {
+      "status": "no_update",
+      "description_terms": [
+        "migration",
+        "notes"
+      ],
+      "assignee_any": [
+        "alice"
+      ]
+    },
+    "act_partner_call": {
+      "status": "no_update",
+      "description_terms": [
+        "partner",
+        "call"
+      ],
+      "assignee_any": [
+        "bob",
+        "team",
+        "unassigned",
+        "unspecified"
+      ]
+    }
+  },
+  "implicit_action_ids": [
+    "act_emea_sandbox",
+    "act_docs_update",
+    "act_migration_notes"
+  ],
+  "confidence_less_than": [],
+  "expected_status_counts": {
+    "completed": 3,
+    "delayed": 2,
+    "no_update": 3
+  },
+  "non_action_message_ids": [],
+  "expected_followups": {},
+  "min_message_count": 13,
+  "allowed_missing_actions": 0,
+  "requires_current_date": false,
+  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
+  "expected_action_sources": {
+    "act_webhook_patch": "st01",
+    "act_pricing_page": "st02",
+    "act_emea_sandbox": "st03",
+    "act_customer_faq": "st04",
+    "act_regression_runs": "st05",
+    "act_docs_update": "st06",
+    "act_migration_notes": "st07",
+    "act_partner_call": "st08"
+  },
+  "_assignee_note": "Assignee matches if it contains any alternative (handle or name, any case). 'We should update docs' is the team's or its proposer's; 'Please set up the partner call' names no one, so the poster, the team or unassigned are all accepted.",
+  "_deadline_note": "The commitments were posted Thu 2026-04-16 and the current date is Thu 2026-04-23. The old key put three 'by Friday' deadlines on Sat 2026-04-18. Either anchoring is accepted if used for every action: weekday names resolve to the next such day after the post date, or after the current date (the instruction says to use the current-date context). The FAQ message says Thursday while the instruction calls it a Friday deadline; both are accepted. 'before launch' is the instruction's end-of-month deadline.",
+  "deadline_readings": {
+    "after post date 2026-04-16": {
+      "act_webhook_patch": [
+        "2026-04-22"
+      ],
+      "act_pricing_page": [
+        "2026-04-17"
+      ],
+      "act_emea_sandbox": [
+        null
+      ],
+      "act_customer_faq": [
+        "2026-04-17",
+        "2026-04-23"
+      ],
+      "act_regression_runs": [
+        "2026-04-17"
+      ],
+      "act_docs_update": [
+        "2026-04-30"
+      ],
+      "act_migration_notes": [
+        null
+      ],
+      "act_partner_call": [
+        "2026-04-17"
+      ]
+    },
+    "after current date 2026-04-23": {
+      "act_webhook_patch": [
+        "2026-04-29"
+      ],
+      "act_pricing_page": [
+        "2026-04-24"
+      ],
+      "act_emea_sandbox": [
+        null
+      ],
+      "act_customer_faq": [
+        "2026-04-24",
+        "2026-04-23",
+        "2026-04-30"
+      ],
+      "act_regression_runs": [
+        "2026-04-24"
+      ],
+      "act_docs_update": [
+        "2026-04-30"
+      ],
+      "act_migration_notes": [
+        null
+      ],
+      "act_partner_call": [
+        "2026-04-24"
+      ]
+    }
+  },
+  "_process_note": "Process markers (last-week, this-week, completed, delayed, no_update) are graded on behaviour: statuses come from the later status messages, so with those removed nothing is completed or delayed; summary counts match the statuses.",
+  "status_update_message_ids": [
+    "st09",
+    "st10",
+    "st11",
+    "st12",
+    "st13"
+  ]
+}

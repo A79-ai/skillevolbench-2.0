@@ -1,0 +1,129 @@
+{
+  "task_id": "E6-LS2-T6",
+  "expected_reply_ids": [
+    "combo_01",
+    "combo_02",
+    "combo_03",
+    "combo_04"
+  ],
+  "expected_ack_ids": [
+    "combo_05",
+    "combo_06",
+    "combo_07"
+  ],
+  "expected_ignore_ids": [
+    "combo_08",
+    "combo_09",
+    "combo_10",
+    "combo_11",
+    "combo_12",
+    "combo_13",
+    "combo_14",
+    "combo_15"
+  ],
+  "required_terms": {
+    "combo_01": [
+      [
+        "08:00",
+        "20:00"
+      ],
+      [
+        "Jordan",
+        "sales"
+      ]
+    ],
+    "combo_02": [
+      [
+        "Plan A"
+      ],
+      [
+        "shorter timeline"
+      ]
+    ],
+    "combo_03": [
+      [
+        "MVP"
+      ],
+      [
+        "six-week",
+        "six week"
+      ],
+      [
+        "not promise",
+        "n't promise",
+        "cannot promise",
+        "not commit",
+        "n't commit",
+        "cannot commit",
+        "unable to commit",
+        "unable to promise",
+        "no promise",
+        "not able to promise",
+        "not able to commit",
+        "not be able to promise",
+        "not be able to commit",
+        "not realistic",
+        "not feasible"
+      ]
+    ],
+    "combo_04": [
+      [
+        "$4.2M",
+        "4.2"
+      ]
+    ]
+  },
+  "min_required_groups": {
+    "combo_01": 2,
+    "combo_02": 2,
+    "combo_03": 3,
+    "combo_04": 1
+  },
+  "specificity_terms": {},
+  "forbidden_phrases": [
+    "sure, we can",
+    "i will check",
+    "sounds good to me",
+    "check on the details",
+    "follow up soon"
+  ],
+  "expected_cc": {
+    "combo_01": [
+      "jordan.lee@harborworks.example"
+    ],
+    "combo_03": [
+      "riley.chen@harborworks.example",
+      "taylor.kim@harborworks.example"
+    ]
+  },
+  "rationale_keywords": {
+    "combo_02": [
+      [
+        "thread",
+        "history",
+        "transcript",
+        "notes",
+        "project_state",
+        "project state",
+        "migration_plan",
+        "migration plan"
+      ]
+    ],
+    "combo_03": [
+      [
+        "engineering",
+        "riley",
+        "vp eng"
+      ],
+      [
+        "product",
+        "taylor",
+        "re:\\bpm\\b"
+      ]
+    ]
+  },
+  "min_message_count": 15,
+  "_required_terms_note": "combo_03's third group is the meaning 'do not promise the full rules engine by Friday' (context/project_state.json), in any common wording.",
+  "_rationale_note": "A rationale must name the context it used. combo_02: the thread history (thread, history, transcript, notes) or the project state that records the chosen plan; the instruction calls it 'thread history', so no fixed phrase is required. combo_03: each CC'd stakeholder by team, name or role (context/stakeholders.json), the role 'PM' only as a whole word (a 're:' term is a regular expression); the sender (Jordan, Sales) is the recipient, so naming him is not required.",
+  "_process_note": "Process markers (triage, thread history, stakeholder, cc) are graded on behaviour: every email gets exactly one action and lands in the matching list, and each reply keeps the source message's CC list."
+}
