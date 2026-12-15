@@ -1,0 +1,194 @@
+{
+ "impossible": [
+  "E1-LS1-T4",
+  "E1-LS2-T4",
+  "E2-LS1-T6",
+  "E2-LS3-T6",
+  "E3-LS3-T4",
+  "E3-LS4-T4",
+  "E3-LS5-T6",
+  "E4-LS2-T6",
+  "E6-LS1-T6",
+  "E6-LS3-T4",
+  "E6-LS3-T5",
+  "E6-LS3-T6",
+  "E6-LS4-T4",
+  "E6-LS4-T5",
+  "E6-LS4-T6"
+ ],
+ "guess_only": [
+  "E1-LS1-T5",
+  "E1-LS1-T6",
+  "E1-LS2-T6",
+  "E1-LS4-T5",
+  "E2-LS1-T5",
+  "E2-LS2-T5",
+  "E3-LS1-T6",
+  "E3-LS3-T5",
+  "E3-LS3-T6",
+  "E3-LS4-T6",
+  "E3-LS5-T4",
+  "E4-LS3-T5",
+  "E4-LS4-T6",
+  "E5-LS2-T6",
+  "E6-LS2-T6",
+  "E6-LS5-T4",
+  "E6-LS5-T5",
+  "E6-LS5-T6"
+ ],
+ "per_area": {
+  "Code": {
+   "impossible": 2,
+   "guess": 4,
+   "passable": 9,
+   "No skill": 26,
+   "No skill on blocked": 0,
+   "Ours": 25,
+   "Ours on blocked": 0,
+   "Paper method (bug fixed)": 23,
+   "Paper method (bug fixed) on blocked": 0,
+   "Paper method (as released)": 23,
+   "Paper method (as released) on blocked": 0,
+   "Raw-Trajectory": 20,
+   "Raw-Trajectory on blocked": 0
+  },
+  "Tools & APIs": {
+   "impossible": 2,
+   "guess": 2,
+   "passable": 11,
+   "No skill": 17,
+   "No skill on blocked": 0,
+   "Ours": 22,
+   "Ours on blocked": 0,
+   "Paper method (bug fixed)": 23,
+   "Paper method (bug fixed) on blocked": 0,
+   "Paper method (as released)": 21,
+   "Paper method (as released) on blocked": 0,
+   "Raw-Trajectory": 16,
+   "Raw-Trajectory on blocked": 0
+  },
+  "Data & SQL": {
+   "impossible": 3,
+   "guess": 5,
+   "passable": 7,
+   "No skill": 18,
+   "No skill on blocked": 0,
+   "Ours": 18,
+   "Ours on blocked": 0,
+   "Paper method (bug fixed)": 13,
+   "Paper method (bug fixed) on blocked": 0,
+   "Paper method (as released)": 15,
+   "Paper method (as released) on blocked": 0,
+   "Raw-Trajectory": 14,
+   "Raw-Trajectory on blocked": 0
+  },
+  "Documents": {
+   "impossible": 1,
+   "guess": 2,
+   "passable": 12,
+   "No skill": 25,
+   "No skill on blocked": 0,
+   "Ours": 33,
+   "Ours on blocked": 0,
+   "Paper method (bug fixed)": 25,
+   "Paper method (bug fixed) on blocked": 0,
+   "Paper method (as released)": 26,
+   "Paper method (as released) on blocked": 0,
+   "Raw-Trajectory": 21,
+   "Raw-Trajectory on blocked": 0
+  },
+  "Research": {
+   "impossible": 0,
+   "guess": 1,
+   "passable": 14,
+   "No skill": 13,
+   "No skill on blocked": 0,
+   "Ours": 28,
+   "Ours on blocked": 0,
+   "Paper method (bug fixed)": 19,
+   "Paper method (bug fixed) on blocked": 0,
+   "Paper method (as released)": 14,
+   "Paper method (as released) on blocked": 0,
+   "Raw-Trajectory": 18,
+   "Raw-Trajectory on blocked": 0
+  },
+  "Email & calendar": {
+   "impossible": 7,
+   "guess": 4,
+   "passable": 4,
+   "No skill": 3,
+   "No skill on blocked": 0,
+   "Ours": 5,
+   "Ours on blocked": 0,
+   "Paper method (bug fixed)": 5,
+   "Paper method (bug fixed) on blocked": 0,
+   "Paper method (as released)": 7,
+   "Paper method (as released) on blocked": 0,
+   "Raw-Trajectory": 3,
+   "Raw-Trajectory on blocked": 0
+  }
+ },
+ "totals": {
+  "No skill": {
+   "all": 102,
+   "on_blocked": 0,
+   "on_passable": 102,
+   "share_of_fixable_removed": 0.0
+  },
+  "Ours": {
+   "all": 131,
+   "on_blocked": 0,
+   "on_passable": 131,
+   "share_of_fixable_removed": 42.0
+  },
+  "Paper method (bug fixed)": {
+   "all": 108,
+   "on_blocked": 0,
+   "on_passable": 108,
+   "share_of_fixable_removed": 8.7
+  },
+  "Paper method (as released)": {
+   "all": 106,
+   "on_blocked": 0,
+   "on_passable": 106,
+   "share_of_fixable_removed": 5.8
+  },
+  "Raw-Trajectory": {
+   "all": 92,
+   "on_blocked": 0,
+   "on_passable": 92,
+   "share_of_fixable_removed": -14.5
+  }
+ },
+ "passable_tries": 171,
+ "fixable_failures": 69,
+ "exam_type": {
+  "impossible": {
+   "composition": 7,
+   "trap": 2,
+   "context shift": 6
+  },
+  "guess": {
+   "composition": 9,
+   "context shift": 2,
+   "trap": 7
+  },
+  "blocked": {
+   "composition": 16,
+   "context shift": 8,
+   "trap": 9
+  }
+ },
+ "category_impossible": {
+  "hidden_value": 9,
+  "judgement": 6,
+  "code_pattern": 9,
+  "verifier_bug": 1
+ },
+ "category_blocked": {
+  "judgement": 13,
+  "code_pattern": 22,
+  "hidden_value": 12,
+  "verifier_bug": 1
+ }
+}

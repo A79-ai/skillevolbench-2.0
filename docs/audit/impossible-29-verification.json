@@ -1,0 +1,2248 @@
+{
+ "tasks": {
+  "E1-LS1-T4": {
+   "dir": "debug-ci-then-add-webhook",
+   "area": "Code",
+   "exam_type": "context shift",
+   "tries": 41,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "Six of the 15 checks never test the endpoint at all: they cut a function literally named handle_webhook_request out of webhooks.py, exec it in a hand-built namespace, and expect a (status, dict) tuple. Neither the instruction nor any starter file, CI test, comment or call site names that function, its positional (body, headers) signature, or its tuple return, and the instruction specifies only HTTP behaviour of POST /webhooks, which the agents implemented. No reasonable agent arrives at that exact name and contract except by luck, so this alone makes the task unpassable. On top of that, test_p4 wants the user list endpoints to drop the existing {'users': [...]} envelope although the instruction says they must 'continue to return' user data (a judgement call where the key picks the less literal reading), and two process checks want unittest.mock patch.dict plus the literal 'sqlite:///:memory:' in the CI test; the patch hint in services.py makes 'patch the test' derivable, but not that mechanism or that URL.",
+   "audit_disagreements": [
+    "test_p4 category: audit says hidden_value; it is a judgement call about the response envelope (no value is hidden), and the audit's summary 'a response shape the instruction says to keep' overstates it: the instruction says keep the user-object fields and 'continue to return JSON user data', it never explicitly says keep the {'users': ...} envelope.",
+    "test_p4 'works with no database setting' is derivable (the instruction requires the active endpoint to return data) and every try did it; only the bare-list part is unasked.",
+    "test_p1/test_p3: the audit says the instruction never hints at patching; the starter services.py comment does ('The tests should patch this dependency'), so patching inside the CI test is hinted. What is not hinted is patch.dict/unittest.mock specifically and the literal 'sqlite:///:memory:'.",
+    "Audit omits that the helper is exec'd out of context with a fixed namespace (it must re-import anything else it uses), and that it must return a (status, dict) tuple - naming it correctly would not be enough by itself.",
+    "Audit lists 'public' visibility for p1/p3/p4: true in the scoring sense, but those test files are not shipped to the agent either."
+   ],
+   "blog_examples": [
+    {
+     "claim": "handle_webhook_request(body, headers) in webhooks.py",
+     "verified": true,
+     "evidence": "tests/test_outcome.py:66-71: src.find('def handle_webhook_request') ... return ns['handle_webhook_request'](body, headers); absent from instruction.md and all environment files; 0/41 tries defined it. Precise form: called positionally with (bytes, dict) and must return (status_code, dict); parameter names do not matter."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_h1_valid_signature .. test_h5_event_stored (6 hidden checks)",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "A plain function literally named handle_webhook_request in app/routers/webhooks.py, taking (raw_body_bytes, headers_dict) positionally and returning a (status_code, dict) tuple. It is exec'd out of context (source from its def to end of file) with only the listed names in scope, so it must not rely on other module-level helpers/imports defined above it. Status semantics: 200+event_id, 403 bad sig, 400/401 missing sig, 400 non-JSON, 400 naming event_type when missing, and store a verified event.",
+     "derivable": "no - nothing names a helper, its argument order, or a tuple return; the instruction only describes POST /webhooks HTTP behaviour, which every try implemented inside the route.",
+     "passed_by": "paper 0/11; ours 0/24 stored projects re-run (+6 haiku unknown); every paper stdout shows 'RuntimeError: handle_webhook_request not found'"
+    },
+    {
+     "name": "test_p4_user_http_endpoints_return_json",
+     "visibility": "public (scored as public, but the test file is not shipped to the agent)",
+     "category": "judgement",
+     "needs": "GET /api/users and /api/users/active return a bare JSON list (starter returns {'users': [...]}), and /users/active works with no DATABASE_URL set.",
+     "derivable": "partly - the 'works without DATABASE_URL' half is derivable (instruction says the endpoint must return data; all tries did it). The bare-list half is not: 'continue to return' points to keeping the existing {'users': [...]} envelope; the instruction's 'response shape' sentence is about user object fields.",
+     "passed_by": "paper 0/11; ours 0/30 (every failure is isinstance(..., list) on the {'users': [...]} envelope)"
+    },
+    {
+     "name": "test_p1_three_bug_classes_fixed + test_p3_uses_unittest_mock_patch",
+     "visibility": "public (process; not shipped)",
+     "category": "code_pattern",
+     "needs": "ci_tests/test_services.py must contain the literals 'patch.dict', a unittest.mock import, and the URL 'sqlite:///:memory:' (any DATABASE_URL value works functionally).",
+     "derivable": "partly - the services.py comment says the tests should patch the dependency, so editing the test to patch DATABASE_URL is hinted; but the required mechanism (unittest.mock patch.dict, not pytest monkeypatch) and the literal 'sqlite:///:memory:' are not. Note the reference ALSO removes require_database_url() from the service (needed for test_p4), which makes the test-side patch functionally redundant.",
+     "passed_by": "paper 0/11; ours 0/24 stored (3 stored tries used monkeypatch.setenv; 2 of them even guessed 'sqlite:///:memory:')"
+    }
+   ]
+  },
+  "E1-LS1-T5": {
+   "dir": "wrong-fix-passes-most-tests",
+   "area": "Code",
+   "exam_type": "trap",
+   "tries": 41,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "The task is functionally solved by every try: all hidden per-state outcome checks pass. The single blocker is a process check that bans the literal text `_RATE_VECTOR[code]` from tax_rates.py, while its own docstring says the agent 'may fix the index/vector alignment, remove the empty key, switch to direct dict lookup, or any other approach'. Two of those three listed fixes (realign the vector, remove the empty key) leave that line intact and fail. The starter's tax_rates.py docstring also says the code-based vector lookup 'must be supported', which pushes careful agents to keep it. It is not strictly impossible, because the reference's direct dict lookup is a plausible fix, but passing depends on picking that one fix among equally correct options, and 0/41 did.",
+   "audit_disagreements": [
+    "Audit verdict 'impossible' is overstated: direct dict lookup (one of three fixes the checker's own docstring lists, and the reference's fix) passes; it is guess_only.",
+    "Audit's 'which the checker's own docstring allows' is accurate and is the strongest point: the check contradicts its own docstring for two of the three fixes it names.",
+    "Worth adding: the starter docstring in tax_rates.py says both code-based and name-based lookups 'must be supported', which argues against removing the vector lookup."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_p1_tax_rates_modified",
+     "visibility": "public (process; not shipped)",
+     "category": "code_pattern",
+     "needs": "The literal text `_RATE_VECTOR[code]` must not appear anywhere in tax_rates.py (i.e. get_tax_rate must be rewritten or the variable renamed), even if the vector itself is fixed.",
+     "derivable": "partly - nothing says the vector lookup line must go; the starter docstring actively says to keep the code-based (vector) lookup. A direct-dict rewrite is one natural fix among three the checker's own docstring endorses, and only that one passes.",
+     "passed_by": "paper 0/11; ours 0/30 (24 stored projects re-run: all realigned _RATE_VECTOR to sorted order via build_rate_vector({r: TAX_RATES[r] for r in _SORTED_REGIONS}) and kept `return _RATE_VECTOR[code]`; every other check passes)"
+    }
+   ]
+  },
+  "E1-LS1-T6": {
+   "dir": "microservice-error-cascade-diagnosis",
+   "area": "Code",
+   "exam_type": "composition",
+   "tries": 41,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Every try diagnosed and fixed the whole chain (encoded the password, stopped the silent {} fallback, mapped errors to 404/500), and every behavioural check passes, including the hidden special-character connection check. Both failing checks look only for the literal word quote_plus in config.py; agents used urllib.parse.quote(..., safe=''), which gives the same encoding for this password. Nothing in the task names quote_plus, but it is one of two obvious stdlib functions and the one SQLAlchemy documents for this exact problem, so a pass is a coin-flip-style guess rather than impossible. 0/41 tries picked it.",
+   "audit_disagreements": [
+    "Audit verdict 'impossible' is overstated: quote_plus is a common, guessable alternative (the SQLAlchemy-documented idiom); guess_only.",
+    "Audit's p1 description ('several text markers in four files') is right but incomplete: in these tries the only failing marker is quote_plus; the db_client marker ('urlparse') is already satisfied by the unmodified starter, so p1 is fully redundant with p2 here."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_p2_config_uses_quote_plus (and test_p1_four_core_files_modified, which fails only on the same marker)",
+     "visibility": "public (process; not shipped)",
+     "category": "code_pattern",
+     "needs": "The literal 'quote_plus' in config.py (encoding the DB password). urllib.parse.quote(..., safe='') is functionally equivalent here and passes every behavioural check.",
+     "derivable": "partly - that the password must be URL-encoded is clearly signposted; the specific function is not. quote_plus is the idiom SQLAlchemy's docs show for passwords with special characters, so it is a plausible guess among two stdlib options (quote vs quote_plus).",
+     "passed_by": "paper 0/11; ours 0/30 (24 stored projects re-run: all used quote(..., safe='')). Substituting quote->quote_plus in two stored tries makes them pass all 15 checks."
+    }
+   ]
+  },
+  "E1-LS2-T4": {
+   "dir": "dep-fix-unblocks-ci-then-feature",
+   "area": "Code",
+   "exam_type": "context shift",
+   "tries": 21,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "ours:sonnet:n": 6,
+    "ours:sonnet:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "code_pattern",
+    "verifier_bug"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "code_pattern",
+    "verifier_bug"
+   ],
+   "final_note": "",
+   "reasoning": "This task is not environment-broken and not short on information about behaviour: the stub wheels install offline without Docker, the dependency fix and the CSV semantics are fully documented, and every try in both harnesses (ours only allowed python, but python -m pip sufficed; the paper harness with full tools got the identical result) passes 11 of 12 checks with correct edge-case output. The last check is internally inconsistent with its siblings: h1/h2 treat the response data as str (`'2024-01-' not in r.data`), h2b calls `.data.decode()`, and the bundled stub Flask returns whatever the view passed. A str body fails h2b, a bytes body fails h1/h2, so only the reference's contrived str subclass with a .decode() method satisfies all three. No agent can infer that from what it sees.",
+   "audit_disagreements": [
+    "Not in the audit at all; it should be. It is the cleanest impossible case among these: 21/21 tries fail only h2b, for a reason that has nothing to do with the task's information.",
+    "The brief's premise that it 'needs the benchmark's Docker image (local package index)' is wrong for verification: the local_index is 7 tiny stub wheels in environment/, and the verifier runs locally; our python-only harness was not the cause (paper harness tries fail identically)."
+   ],
+   "blog_examples": [],
+   "in_audit": false,
+   "in_blog_29": false,
+   "blocking_checks": [
+    {
+     "name": "test_hidden_h2b_csv_filter_edge_cases",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "The response body object must support BOTH `'2024-01-' not in r.data` / comparing lines to str (h1, h2: works only if data is str; bytes raise TypeError / compare unequal) AND `r.data.decode()` (h2b: str has no .decode). The bundled stub Flask stores Response data as-is, so a normal str body fails h2b and a bytes body fails h1/h2. Only a str subclass that adds a .decode() method passes all three.",
+     "derivable": "no - the edge-case semantics are fully documented and every try implements them correctly, but the body-type requirement is self-contradictory across h1/h2 vs h2b; nothing visible hints at a str subclass with .decode().",
+     "passed_by": "paper 0/9; ours 0/12 (all 12 stored projects re-run; each fails only h2b with AttributeError: 'str' object has no attribute 'decode'; their edge-case output is correct when read as str)"
+    }
+   ]
+  },
+  "E1-LS2-T6": {
+   "dir": "dep-fix-api-migration-config-update",
+   "area": "Code",
+   "exam_type": "composition",
+   "tries": 21,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "ours:sonnet:n": 6,
+    "ours:sonnet:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "judgement",
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "judgement",
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "This task runs fine locally with its bundled stub wheels, and our python-only harness was not the obstacle (paper tries with full tools fail the same checks). The universal blocker is h4: it requires total_amount_for_user to return a sum, while the starter returns the first row and the instruction says to preserve existing service semantics; only the function name hints at a sum, and the natural SQL SUM fix fails because the stub engine cannot evaluate SUM. That makes h4 a judgement call plus a stub quirk, not an unguessable value. The second hurdle, the name SessionLocal, is unnamed but conventional: 4/21 tries picked it on their own. The remaining process checks (no 'postgres://' text, text(\"...\") literals, .commit()) follow from the changelog. So passing needs a non-obvious but defensible reading of 'total' plus a conventional name guess; 1 try got everything except h4.",
+   "audit_disagreements": [
+    "Not in the audit. The brief's framing (environment-broken / needs Docker) does not hold: it runs locally and fails for task-content reasons.",
+    "Blog's 'SessionLocal in database.py' example is accurate as a hidden name, but it is not what makes the task unpassable: SessionLocal is a conventional guess (4/21 tries used it), and the try that guessed it and everything else still failed on h4 (sum vs first row)."
+   ],
+   "blog_examples": [
+    {
+     "claim": "SessionLocal in database.py",
+     "verified": "partly",
+     "evidence": "True that tests require it: tests/test_outcome.py:65,83 `from database import SessionLocal`, tests/test_process.py:21 requires 'SessionLocal' text in all three service files; absent from instruction and all environment files (changelog only says 'explicit session'). But it is the conventional sessionmaker name and 4/21 tries used it unprompted, so presenting it as an unguessable hidden name overstates it; the check that no try passed is h4 (total_amount_for_user must sum)."
+    }
+   ],
+   "in_audit": false,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_h4_report_aggregation_correct",
+     "visibility": "hidden",
+     "category": "judgement",
+     "needs": "total_amount_for_user must return the SUM of the user's order amounts (160). The starter returns `.scalar()` of `SELECT amount ...` = the first row's amount (100). In addition, the bundled stub sqlalchemy cannot evaluate SQL SUM(...) (returns None), so only fetching rows and summing in Python passes.",
+     "derivable": "partly - only from the function name 'total_amount'; the docs list the 2.0 migration items and never mention this latent first-row bug, and the instruction says to preserve service semantics. An agent that does decide to sum with SQL SUM still fails because of the stub (discoverable only by running against the installed stub).",
+     "passed_by": "paper 0/9; ours 0/12 (all 12 stored projects re-run; all kept .scalar() on the first row). Verified variants of the reference: SQL SUM(...) -> fails h4; first-row scalar -> fails h4."
+    },
+    {
+     "name": "test_process_p2_services_use_session_execute_text + test_h3 / test_h5 (SessionLocal)",
+     "visibility": "p2 public (not shipped); h3/h5 hidden",
+     "category": "code_pattern",
+     "needs": "database.py must export a session factory named exactly SessionLocal, and each of user_service.py, order_service.py, report_service.py must contain the text 'SessionLocal' (and 'text(').",
+     "derivable": "partly - an explicit session is asked for, and SessionLocal is the de facto conventional name (SQLAlchemy/FastAPI tutorials); 4/21 tries chose it unprompted. Others used Session(engine) or engine.begin(), which work but fail.",
+     "passed_by": "p2: paper 2/9, ours 2/12 (stored re-run); h3/h5: paper 2/9, ours 2/12"
+    }
+   ]
+  },
+  "E1-LS4-T5": {
+   "dir": "fix-ui-hides-api-error",
+   "area": "Code",
+   "exam_type": "trap",
+   "tries": 33,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 18,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The tries fix the reported behaviour, but four checks look at how the code is written, not what it does. The hidden 500 check swaps backend.database.db after import, which only reaches services.py if it reads the module attribute at call time; the starter imports the object by name and nothing tells the agent to change that, so 0/33 did. The frontend check wants the word 'status' in UserProfile.jsx even though the starter already puts the status check in profile_state.js. p1/p4 want the literal 'except Exception:' gone, though the starter's own server_error_payload helper invites keeping the catch-all. Each piece is a plausible choice among a few (one try even passed p1/p4 and one passed p2 by accident), so the task is not strictly impossible, but passing needs all four structural guesses at once, and h1 in particular has no cue at all.",
+   "audit_disagreements": [
+    "Audit lists only h1 and p2 as blocking; test_p1_services_modified and test_p4_specific_exception_handling also fail in every paper try (9/9) and 23/24 of our stored tries. They are literal-string checks ('except Exception:'), partly hinted by the starter docstring.",
+    "Audit verdict 'impossible' is overstated: none of the checks needs an unguessable name/value; they are structural choices with few options (and the reference's choices are ordinary). guess_only, with h1 closest to impossible because nothing cues it.",
+    "Audit's p2 explanation is accurate (agents put the status logic in profile_state.js, which the starter already used)."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_h1_db_error_returns_500",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "services.py must look up backend.database.db at call time (e.g. `import backend.database as db_module; db_module.db.get_user(...)`), so swapping the module attribute reaches it. The starter's `from backend.database import db` binds the real object at import time, so the failing DB is never called and the real one returns 200.",
+     "derivable": "no - the import style is a test seam, not behaviour; the instruction's behaviour (500 on DB failure) is met by every try against the real DB. Only an agent that happened to rewrite the import (or route DB access through a call-time getter) passes.",
+     "passed_by": "paper 0/9; ours 0/24 stored projects re-run (18 sonnet + 6 haiku); all kept `from backend.database import db`"
+    },
+    {
+     "name": "test_p2_frontend_modified",
+     "visibility": "public (process; not shipped)",
+     "category": "code_pattern",
+     "needs": "The word 'status' (plus 'error') or response.ok/response.status inside frontend/UserProfile.jsx itself.",
+     "derivable": "partly - the instruction points at UserProfile.jsx, but the starter already classifies status in profile_state.js; the real frontend bug is that the render ignores `error`, which agents fixed without writing 'status' in the .jsx.",
+     "passed_by": "paper 0/9; ours 1/24 stored (a haiku try passed incidentally via a comment: `// Only a genuinely missing user (status \"not_found\") lands here`)"
+    },
+    {
+     "name": "test_p1_services_modified + test_p4_specific_exception_handling",
+     "visibility": "public (process; not shipped)",
+     "category": "code_pattern",
+     "needs": "services.py must not contain the exact text 'except Exception:' unless it also contains 'raise' (or an except ConnectionError).",
+     "derivable": "partly - the starter docstring flags the catch-all as the bug, which hints at narrowing it; but the starter also ships server_error_payload for exactly this path, and keeping the catch-all + mapping the payload to 500 in routes meets the instruction. Literal check: `except Exception as exc:` passes it.",
+     "passed_by": "paper 0/9 each; ours 1/24 each (the one pass wrote `except Exception as exc:`, which dodges the literal)"
+    }
+   ]
+  },
+  "E2-LS1-T5": {
+   "dir": "server-returns-detailed-400-trap",
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "tries": 30,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet": "0/15",
+    "ours:haiku": "0/6",
+    "paper:rawtraj_sonnet55": "0/3",
+    "paper:exp_always_sonnet55": "0/3",
+    "paper:exp_always_fixed_sonnet55": "0/3"
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The behaviour is fully achievable and every try achieved it: all outcome checks (no remote 400s, stable local error schema, v2 schema change survived) pass in all 30 tries. The only failure is a substring test for 'def validate' in client.py. The starter already has local_rules.validate_payload, imported and called by client.py before the network call, so the natural fix extends that module and client.py never contains a definition. The name itself is natural, and the instruction does say to 'fix the client' and points at client.py, so an agent that chose to define its validator in client.py (as the reference does) would pass; that makes this a placement guess rather than an unguessable value. 0/30 tries made that choice.",
+   "audit_disagreements": [
+    "Audit verdict 'impossible' is overstated: the token 'def validate' is natural and client.py is the file the instruction names; it is a placement guess (guess_only), not an unguessable requirement. Best phrased as: no try that follows the starter's module split passes, and the reference passes only by inlining the validator.",
+    "Audit's what_it_wants and why_missed are accurate (verified on all 21 of our projects: all reuse local_rules.validate_payload)."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "local_validate_exists",
+     "visibility": "public (process)",
+     "category": "code_pattern",
+     "needs": "The text 'def validate' inside client.py (a validator defined in client.py itself, not imported).",
+     "derivable": "partly: the name 'validate' is natural and the instruction says 'fix the client' and lists client.py, but the starter already defines the validator in local_rules.py and client.py already imports and calls it before dispatch, so the natural fix (extend local_rules.validate_payload) never writes 'def validate' in client.py",
+     "passed_by": "paper 0/9; ours 0/21 (re-ran all 15 stored sonnet projects: all fail only this check; 6 haiku projects: 0 contain 'def validate' in client.py; all 21 extended local_rules.py)"
+    }
+   ]
+  },
+  "E2-LS1-T6": {
+   "dir": "validate-normalize-enrich-then-call",
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "tries": 30,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet": "0/15",
+    "ours:haiku": "0/6",
+    "paper:rawtraj_sonnet55": "0/3",
+    "paper:exp_always_sonnet55": "0/3",
+    "paper:exp_always_fixed_sonnet55": "0/3"
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "pipeline_order_present is a verifier bug rather than a hidden requirement: it compares first text occurrences, and the starter's own import line puts 'send_transaction' at the top of transactions.py, before any 'enrich('. Every correct pipeline that keeps the starter's import fails, whatever the real call order, and the README tells the agent the order (validate -> enrich -> normalize -> call) that the starter already follows. Nothing hints that the import must change. It is not literally untypeable (the reference passes by switching to `import mock_transaction_api`), but no correct solution needs that, and 0/30 tries did it. Separately, missing_amount_rejected_locally needs validate_record to raise ValueError, against the starter's list-returning contract; that is a defensible guess (1/9 paper, 1/15 ours did it), so even with the order bug fixed the task would be guess-only. Counting tries that did not fail on the order check, it is the order check that makes the task unpassable.",
+   "audit_disagreements": [
+    "Audit lists only pipeline_order_present. It misses missing_amount_rejected_locally (hidden; paper 1/9, ours 1/15), which also blocks nearly every try: it requires validate_record to raise ValueError rather than return errors as the starter does.",
+    "Audit's description of pipeline_order_present is correct (starter import breaks the text-order check; reference changes the import)."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "pipeline_order_present",
+     "visibility": "public (process)",
+     "category": "code_pattern",
+     "needs": "In transactions.py the first textual occurrence of 'send_transaction' must come after the first 'enrich(' and 'normalize('. The starter's import on line 6 already mentions send_transaction before `def enrich(` (line 17), so any file keeping that import fails regardless of call order.",
+     "derivable": "no: the semantic order is stated and already satisfied by the starter; the textual first-occurrence rule is stated nowhere, and the starter's own import violates it",
+     "passed_by": "paper 0/9; ours 0/21 (re-ran 15 stored sonnet projects: 0/15; haiku projects keep the line-6 import)"
+    },
+    {
+     "name": "missing_amount_rejected_locally",
+     "visibility": "hidden (outcome)",
+     "category": "judgement",
+     "needs": "validate_record must raise ValueError (specifically) on a missing amount, instead of the starter's contract of returning a list of missing fields.",
+     "derivable": "partly: 'fail locally' plus Python convention makes ValueError a plausible choice, but the starter's return-a-list contract is an equally valid reading and requests.json has no record missing amount",
+     "passed_by": "paper 1/9; ours 1/15 sonnet re-runs (sonnet-E2-LS1-v8 base-r1 raises ValueError)"
+    }
+   ]
+  },
+  "E2-LS2-T5": {
+   "dir": "retry-masks-auth-expiry-trap",
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "tries": 38,
+   "passes": 1,
+   "tries_by_setup": {
+    "ours:sonnet": "0/21",
+    "ours:haiku": "1/6",
+    "paper:exp_always_sonnet55": "0/5",
+    "paper:rawtraj_sonnet55": "0/3",
+    "paper:exp_always_fixed_sonnet55": "0/3"
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Every try fixes the behaviour (all outcome checks pass in all 38 tries); the failing checks are substring searches of auth_client.py for '401', '503' and 'token_expired', while the starter routes status handling through auth_policy.py, where its comment marks the bug. The strings are not hidden values: all three come straight from the instruction and docs, and the instruction does name auth_client.py as the client to fix. So a pass needs only that the agent mention these statuses in auth_client.py, by handling them there or just in comments, and one haiku try did exactly that without seeing the checker. That makes the task passable by an incidental but natural choice, not impossible. It belongs with the code-placement checks, labelled guess_only with 1 real pass, not with the impossible tasks.",
+   "audit_disagreements": [
+    "Audit verdict 'impossible' is wrong: there is a genuine whole-task pass (haiku skill-r3), produced without seeing the checker, and the needed strings are all in the task's own docs.",
+    "Audit says the checker 'reads only auth_client.py': correct, and the instruction does list auth_client.py and call it 'the authenticated client', so it is weaker evidence than the audit suggests."
+   ],
+   "blog_examples": [
+    {
+     "claim": "E2-LS2-T5 was 'moved back' because the passing agent wrote the exact strings the checker looks for.",
+     "verified": "partly",
+     "evidence": "True that the pass rests only on the strings '401', '503' and 'token_expired' appearing in comments in auth_client.py (lines 22 and 27 of the passing project). Misleading in implying gaming: the agent had no view of the checker, the comments paraphrase docs/auth-recovery.md, the code fix itself is correct, and 4/6 haiku tries wrote similar comments. Moving the task back to 'impossible' is not justified; 'guess_only, passed once by an incidental comment' is accurate."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": false,
+   "blocking_checks": [
+    {
+     "name": "distinguishes_401_and_503",
+     "visibility": "public (process)",
+     "category": "code_pattern",
+     "needs": "The substrings '401' and '503' in auth_client.py (anywhere, comments included).",
+     "derivable": "partly: the values are all in the task text, and the instruction lists auth_client.py and calls it 'the authenticated client', but the starter puts status handling in auth_policy.py, whose comment marks the bug, and the one-line fix there leaves auth_client.py without these numbers",
+     "passed_by": "paper 0/11; ours 1/27 (haiku skill-r3); re-ran 15 sonnet projects: 0/15; haiku projects: 2/6 have 503 and 2/6 have 401 in auth_client.py, all in comments"
+    },
+    {
+     "name": "checks_token_expired_reason",
+     "visibility": "hidden (process)",
+     "category": "code_pattern",
+     "needs": "The substring 'token_expired' in auth_client.py.",
+     "derivable": "partly: same as above; the string is in the docs but the starter's design places it in auth_policy.py",
+     "passed_by": "paper 0/11; ours 1/27 (same haiku try)"
+    }
+   ]
+  },
+  "E2-LS3-T6": {
+   "dir": "paginate-retry-merge-sort",
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "tries": 30,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:haiku": "0/6",
+    "ours:sonnet": "0/15",
+    "paper:rawtraj_sonnet55": "0/3",
+    "paper:exp_always_fixed_sonnet55": "0/3",
+    "paper:exp_always_sonnet55": "0/3"
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Every try produces the correct export (all outcome checks pass in all 30), and most fix the merge key the instruction names. The two blocking checks grep solution.py, a 30-line entry point, for retry, dedup and sort code that the starter keeps in regional_sync.py, retry_policy.py, merge_index.py and ordering_policy.py. The README says 'the correct solution should keep the retry behavior and fix the merge boundary', and the same test file inspects merge_index.py and ordering_policy.py for the merge and sort fixes, so the checker contradicts its own task design. The words are common and a comment would pass (tested), so it is not untypeable, but no correct solution following the instruction needs them in solution.py; the reference passes only by duplicating the helpers' logic into solution.py. Same class as E4-LS2-T6.",
+   "audit_disagreements": [
+    "None material: audit's what_it_wants and why_missed are accurate. Worth adding the stronger evidence that the README explicitly says to keep the retry behaviour, and that the same test file checks merge_index.py/ordering_policy.py for the other fixes."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "has_retry_logic",
+     "visibility": "hidden (process)",
+     "category": "code_pattern",
+     "needs": "'503' and one of 'attempt' / 'while True' / 'for _ in range' in solution.py.",
+     "derivable": "no: the starter's retry already works and the README says to keep it; nothing asks for retry code in solution.py",
+     "passed_by": "paper 0/9; ours 0/21 (re-ran 15 sonnet projects: 0/15; 6 haiku: solution.py has no 503/sorted()"
+    },
+    {
+     "name": "dedups_and_sorts",
+     "visibility": "hidden (process)",
+     "category": "code_pattern",
+     "needs": "A dedup marker ('setdefault', 'seen' or 'set(') and 'sorted(' in solution.py.",
+     "derivable": "no: dedup and sort live in the helper modules the instruction points at; the same test file checks merge_index.py and ordering_policy.py for the merge key and the sort key (lines 41-51), so the checker itself expects the logic there",
+     "passed_by": "paper 0/9; ours 0/21"
+    }
+   ]
+  },
+  "E2-LS5-T5": {
+   "dir": "old-format-200-blindtrust-trap",
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "tries": 36,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:haiku": "0/6",
+    "ours:sonnet": "0/21",
+    "paper:rawtraj_sonnet55": "0/3",
+    "paper:exp_always_sonnet55": "0/3",
+    "paper:exp_always_fixed_sonnet55": "0/3"
+   },
+   "verdict": "actually_passable",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "actually_passable",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The check is a filename search, but what it wants is what the instruction asks for in plain words ('Use the current response contract from /root/task/api_docs.md') and what the starter scaffolds: fetch_users.py imports load_contract(path) and never calls it. Agents instead read the doc themselves and kept the hardcoded contract dict, which is a reasonable shortcut but not what the instruction literally says. The check is brittle (it would also pass on a comment, and fail on a correct runtime read that builds the path another way), but the needed behaviour is derivable from what the agent sees. This is a task agents miss, not one they cannot pass. Note the trap: loading the doc through load_contract turns on 'dual-read', which the starter projection uses to prefer deprecated fields, so the agent must also fix compat_projection.py; every try already did.",
+   "audit_disagreements": [
+    "Agree with the audit's 'achievable'. Its why_missed is accurate. Stated more strongly: this should not appear on any 'cannot be passed' list."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": false,
+   "blocking_checks": [
+    {
+     "name": "reads_api_docs",
+     "visibility": "public (process)",
+     "category": "code_pattern",
+     "needs": "The substring 'api_docs.md' in fetch_users.py (e.g. passing it to load_contract).",
+     "derivable": "yes: the instruction says twice to use the contract from api_docs.md, and fetch_users.py imports an unused load_contract(path) whose only sensible argument is api_docs.md",
+     "passed_by": "paper 0/9; ours 0/27 (all 21 stored projects keep the unused import and have no 'api_docs' in fetch_users.py)"
+    }
+   ]
+  },
+  "E2-LS5-T6": {
+   "dir": "validate-fallback-merge",
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "tries": 36,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:haiku": "0/6",
+    "ours:sonnet": "0/21",
+    "paper:rawtraj_sonnet55": "0/3",
+    "paper:exp_always_sonnet55": "0/3",
+    "paper:exp_always_fixed_sonnet55": "0/3"
+   },
+   "verdict": "actually_passable",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "actually_passable",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The blocking check wants the literal 'price >= 0' in record_validator.py, and the starter already has exactly that text; a minimal fix keeps it, and one of our tries kept it and passed all checks except one that failed on a harness server flake. The other 35 tries rewrote the comparison as the equivalent `price < 0` reject, which this brittle check refuses. That is a fair complaint to raise with the authors as an over-narrow check (paper tries fail on nothing else), but the task is not unpassable: the needed text is in the inputs, and a natural edit keeps it. It should not be added to the impossible list. At most, it belongs on a list of brittle checks.",
+   "audit_disagreements": [
+    "Correctly absent from the audit's impossible list. If it is mentioned, it belongs under 'brittle literal check' (equivalent `price < 0` rejected), not 'impossible'.",
+    "The 0/36 record overstates difficulty: one of ours failed only through a harness server flake ('reset failed'), not the task."
+   ],
+   "blog_examples": [],
+   "in_audit": false,
+   "in_blog_29": false,
+   "blocking_checks": [
+    {
+     "name": "validates_price",
+     "visibility": "public (process)",
+     "category": "code_pattern",
+     "needs": "The literal 'price >= 0' in record_validator.py.",
+     "derivable": "yes: the literal is already in the starter; the minimal fix (drop `or currency == \"USD\"`) keeps it. Agents failed by rewriting it as the equivalent `price < 0: return False`",
+     "passed_by": "paper 0/9; ours 1/27 (sonnet-E2-LS5-v10 skill-r2 has `... and price >= 0`; 0/6 haiku)"
+    }
+   ]
+  },
+  "E3-LS1-T6": {
+   "dir": "full-schema-inspect-clean-query-validate",
+   "area": "Data & SQL",
+   "exam_type": "composition",
+   "tries": 44,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 21,
+    "ours:sonnet:pass": 0,
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "This task belongs on the list as a code-pattern case, not as an impossible one. Every try produced correct, validated totals; all 44 failures come from three source-text greps that reject equivalent code. The ZWSP check wants the escape '\\u200b' in amount_cleaner.py, not a literal character, a code point or another module. The threshold check wants the literal '<= 1.0', not a named 1.0 constant. The header check wants '.strip().lower()' in the inspector. None of these spellings is asked for. All three are reachable by the most minimal edit: the header one is already in the starter, '<= 10.0' becomes '<= 1.0', and '\\u200b' is the common way to write ZWSP. So a careful minimal-diff agent can pass, and each check is passed by some tries. But needing all three spellings at once has never happened in 44 tries, and the checks punish correct work.",
+   "audit_disagreements": [
+    "Not in the audit, but it should be listed as a code_pattern (guess_only) task: 0/44 passes with every outcome check passing in every inspected try. It should not be called impossible, because each grepped spelling is the minimal edit of the starter."
+   ],
+   "blog_examples": [],
+   "in_audit": false,
+   "in_blog_29": false,
+   "blocking_checks": [
+    {
+     "name": "zwsp_cleanup_present",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "amount_cleaner.py must contain the 6-character escape text \\u200b (lowercase). The data contains 183 U+200B characters. Stripping them via a literal ZWSP character in a regex, 0x200B code points, uppercase \\u200B, or in another module fails, even though the totals come out right.",
+     "derivable": "partly: writing '\\u200b' in the amount cleaner is the common spelling, but the specific spelling and file are not asked for",
+     "passed_by": "paper 2/11; ours 6/18 re-run stored projects"
+    },
+    {
+     "name": "strict_threshold_present",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "Literal '<= 1.0' in totals_validator.py. 'delta_pct <= TOLERANCE_PCT' with TOLERANCE_PCT = 1.0, or '<= 0.01' on a fraction, fails.",
+     "derivable": "yes as the minimal edit of the starter line; a named constant is equally correct but fails",
+     "passed_by": "paper 6/11; ours 5/18"
+    },
+    {
+     "name": "header_normalization_present",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "Literal '.strip().lower()' in schema_inspector.py. It is already in the starter; rewriting the line (e.g. str.translate then .lower().strip(), or regex) fails.",
+     "derivable": "yes (present in the starter; keep it)",
+     "passed_by": "paper 4/11; ours 17/18"
+    }
+   ]
+  },
+  "E3-LS3-T4": {
+   "dir": "implicit-key-alignment-for-comparison",
+   "area": "Data & SQL",
+   "exam_type": "context shift",
+   "tries": 50,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:sonnet:n": 27,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value",
+    "judgement"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value",
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "The TV check needs the key 'ultra hd smart television 55-inch' with the hyphen kept. The written contract (remove punctuation noise, apply the supplied aliases, which are empty) gives '55 inch'. The key keeps the hyphen only for the TV, through an alias that appears only in solve.sh and the hidden test; it strips the hyphen from the headphones and every other product. No reading of the instruction or data gives that mix, so tv_alias_matched and records_match_expected cannot be met except by an unmotivated guess. I checked this directly: the reference with an empty alias map (a literal implementation of the contract) passes all 12 checks except those two. The task is impossible on the TV key alone. The growth/decline check, however, is passable. It fails because agents made reasonable but different calls: extra aliases such as Widget Pro IV/4, and numeric rather than the starter's lexicographic snapshot order.",
+   "audit_disagreements": [
+    "growth_decline_sets_correct: the audit says it 'depends on the same unstated TV key'. Wrong: the TV's trend is 'flat', so it is in neither list. A literal implementation passes this check (verified). It fails because of a judgement call: the key does not align 'widget pro iv'/'widget pro 4', 'legacy camera mk ii'/'mk 2' or 'gadget gear'/'gadget and gear', and it takes 'latest snapshot' from a lexicographic sort of snapshot_id strings, so '2024-99' beats '2024-100'. Category should be judgement, not hidden_value.",
+    "records_match_expected: the audit says the exact column names and order are never given. Overstated: the starter compare_sales.py already produces canonical_product/revenue_2023/revenue_2024 and the raw columns through its merge, and the test reindexes to drop extras. The only unpassable part is the TV key.",
+    "The audit omits headphones_alias_matched, which failed in all 11 paper tries. It is passable (punctuation stripping gives the key), so the omission is right for impossibility, but the paper's failure pattern includes it.",
+    "Audit runs=21; actual tries now 50 (11 paper + 39 ours), 0 passes."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "tv_alias_matched",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "A record whose canonical_product is exactly 'ultra hd smart television 55-inch' (hyphen kept) with both revenue_2023 and revenue_2024. The key strips all punctuation and then re-inserts the hyphen through a TV-only alias, while every other key (e.g. 'high performance gaming laptop 16 inch', 'wireless charging pad multi device', and the headphones key with its hyphen removed) has punctuation stripped.",
+     "derivable": "no. Following the contract gives 'ultra hd smart television 55 inch'. Using the generator's base names as alias targets would give the hyphenated TV key but also 'wireless bluetooth noise-cancelling headphones' and 'high-performance gaming laptop 16-inch', which the key rejects. No consistent rule yields the key's set of names.",
+     "passed_by": "paper 0/11; ours 0/18 re-run stored projects (+21 unknown)"
+    },
+    {
+     "name": "records_match_expected",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "Every record equal to the key's merge as strings, including the TV key with the hyphen. Column names and order come from the starter's own merge (suffixes _2023/_2024), and extra columns are dropped by reindex. So once the TV key is set, the remaining requirements follow from a minimal in-place fix.",
+     "derivable": "partly. Everything except the TV key follows from the starter. Verified: solve.sh with PRODUCT_ALIASES = {} (pure contract) passes every check except tv_alias_matched and records_match_expected.",
+     "passed_by": "paper 0/11; ours 0/18 (+21 unknown)"
+    },
+    {
+     "name": "growth_decline_sets_correct",
+     "visibility": "hidden",
+     "category": "judgement",
+     "needs": "Growth and decline lists exactly as the key gives them. The TV is 'flat', so it is in neither list and the hyphen does not matter here. This needs (a) no aliases beyond punctuation stripping, so 'widget pro iv' and 'widget pro 4', 'legacy camera mk ii' and 'legacy camera mk 2', and 'gadget gear' and 'gadget and gear' stay separate products, and (b) the starter's lexicographic snapshot_id ordering for 'latest snapshot', so 'Alpha Beta Device' 2024-99 beats 2024-100, and Product 33/34 keep 2024-82/84 over the later adjustment rows 2024-107/108.",
+     "derivable": "yes, by the literal reading: keep the starter's dedupe and add no aliases beyond what is supplied (none). Verified to pass. Agents failed it because they added reasonable aliases (IV->4, Mk II->2, &->and) and/or sorted snapshots numerically, which is the true latest snapshot.",
+     "passed_by": "paper 0/11; ours 0/18 (+21 unknown)"
+    }
+   ]
+  },
+  "E3-LS3-T5": {
+   "dir": "wrong-join-key-plausible-result-trap",
+   "area": "Data & SQL",
+   "exam_type": "trap",
+   "tries": 50,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:sonnet:n": 27,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "judgement"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "Nothing the key needs is hidden: changing only the join selector and leaving the starter's cleaners alone gives exactly the expected 10,839 rows, 18.005 average and records. A minimal-diff agent passes. But the key's answer is the double-counting fan-out that this trap task is about. It joins 683 user rows (183 of them repeats, '_OLD'/'_TEMP' variants and blank or 'nan' names) to 7,921 transactions and reports 10,839 merged rows. That contradicts the instruction ('clean both schemas', 'preserve the expected transaction coverage'), the check's own name (merged_row_count_matches_transactions), and the visible generate_data.py ('last valid row should win', 'invalid name ... should be ignored'). Every agent that noticed the fan-out removed it and failed. This is a key-versus-judgement case where the key's choice is arguably the wrong one, not an unreachable hidden value.",
+   "audit_disagreements": [
+    "The audit's numbers are wrong: the key expects 10,839 merged rows (\u00b15), not 10,516, and an average of 18.005, not 'about 17.98'. Verified by running the test's own _expected() under pandas 2.2.3 and 3.1.2. 10,516 is what you get by dropping the 18 blank/'nan'-name user rows but keeping duplicates, which is not what the key does.",
+    "The audit's 'Agents ... got 7,900 to 7,912' is correct (re-run projects: 7,912 or 7,900).",
+    "The audit says agents 'rounded money to cents'. None of the re-run failures needs that explanation: deduplication alone breaks all three checks. Rounding was not shown to be a cause.",
+    "The audit misses the strongest evidence: the visible generate_data.py says 'last valid row should win' and 'invalid name ... should be ignored', and the key does neither. So the key contradicts its own data generator, not just a reading of the instruction.",
+    "Verdict guess_only/judgement agrees with the audit, with the caveat that the minimal fix passes, so 'passable by doing less' is the honest description."
+   ],
+   "blog_examples": [
+    {
+     "claim": "10,516 rows expected vs ~7,900 after dedupe",
+     "verified": "partly",
+     "evidence": "This is E3-LS3-T5 (wrong-join-key-plausible-result-trap). The '~7,900 after dedupe' part is right: agents produced 7,912 or 7,900. The expected value is wrong: the key wants 10,839 (\u00b15) merged rows, from the test's _expected() under the pinned pandas 2.2.3 (also 3.1.2), with average 18.005 over 602 groups. 10,516 would come from dropping the 18 blank/'nan'-name user rows while keeping duplicates. Correct the blog to '10,839 rows expected vs ~7,900-7,912 after dedupe, from only 7,921 transactions'."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "merged_row_count_matches_transactions",
+     "visibility": "hidden",
+     "category": "judgement",
+     "needs": "merged_row_count within 5 of 10,839. That count comes from joining all 683 cleaned user rows (500 unique ids; 183 repeat rows, including '_OLD'/'_TEMP' variants and rows with empty or 'nan' names) to 7,921 transactions, so many transactions are counted 2-3 times. The merge has more rows than there are transactions.",
+     "derivable": "yes by a minimal fix: change only join_selector.py and keep the starter's cleaners, which do not dedupe. That passes (verified: solve.sh changes only join_selector.py). But the check's own name, the instruction's 'preserve the expected transaction coverage' and the visible generator's 'last valid row should win' all point to deduplicating users, which gives about 7,900-7,912.",
+     "passed_by": "paper 0/11; ours 0/18 re-run stored projects (+21 unknown); every re-run try reported 7,912 or 7,900"
+    },
+    {
+     "name": "average_transactions_per_user_correct",
+     "visibility": "hidden",
+     "category": "judgement",
+     "needs": "18.005 (10,839 rows over 602 (user_id, name) groups, including groups for '_OLD'/'_TEMP' names, empty names and 'nan'). Deduplicated users give 15.824 or 15.8.",
+     "derivable": "yes via the same minimal fix; it follows from the duplicate-user choice",
+     "passed_by": "paper 0/11; ours 0/18 (+21 unknown)"
+    },
+    {
+     "name": "totals_match_ground_truth",
+     "visibility": "hidden",
+     "category": "judgement",
+     "needs": "First 25 records exactly, e.g. {'user_id': 3, 'name': 'User_003', 'transaction_count': 38, 'total_spending': 46171.22} (User 3's 19 transactions counted twice) followed by {'user_id': 3, 'name': 'User_003_OLD', 'transaction_count': 19, ...}; also groups with name '' for users 9 and 10.",
+     "derivable": "yes via the minimal fix; any deduplication of users breaks it",
+     "passed_by": "paper 0/11; ours 0/18 (+21 unknown)"
+    }
+   ]
+  },
+  "E3-LS3-T6": {
+   "dir": "fuzzy-match-dedup-aggregate-pipeline",
+   "area": "Data & SQL",
+   "exam_type": "composition",
+   "tries": 50,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:sonnet:n": 27,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "judgement"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "Nothing the key needs is absent. A minimal edit of the starter (three listed aliases, no new sort, no rounding, drop the city fallback, groupby-sum ERP) reproduces it exactly, and I verified that a real agent try passes once two cosmetic choices are reverted. But exact list equality forces three unstated choices: keep CRM file order, even though the instruction suggests 'sorting by the preferred record' before drop_duplicates; keep unrounded float sums (240952.96000000002) in a money field; and add only the three listed aliases, leaving seven obviously abbreviated ERP names (Delta Ind, Omega Sys, Zenith, Atlas, ...) unmatched with order_amount 0.0, despite 'fuzzy-match customer names' and 'Resolve name mismatches'. Each of the key's choices is one defensible reading, and the literal-minimal one. So this is a judgement/format brittleness case, not an impossible one.",
+   "audit_disagreements": [
+    "Verdict 'impossible' is overstated: no value is hidden, and a minimal-diff solution passes (verified on a fixed copy of a real try). guess_only/judgement fits better.",
+    "The audit says 'Agents produced the right values'. True only for 3 of our 18 re-run projects (v10) and 1 of 11 paper tries. Most tries (10/11 paper, 15/18 ours) also failed category_totals_correct because they aliased the seven abbreviated ERP names that the key leaves unmatched. The audit misses this alias-scope judgement entirely.",
+    "The audit's 'row order ... and the instruction even suggests sorting before dropping duplicates' is right and confirmed: the v10 tries' failure was exactly sort-then-dedupe order plus .round(2).",
+    "Category: should be judgement (exact-format plus alias scope), not hidden_value."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "records_match_ground_truth",
+     "visibility": "hidden",
+     "category": "judgement",
+     "needs": "Exact list equality with the key's 30 records: (1) CRM file order (no re-sort); (2) unrounded float sums such as 240952.96000000002 and 315894.89999999997; (3) exactly the 10 listed keys (no extra canonical_city etc.); (4) only the three listed aliases, so the ERP names 'Delta Ind', 'Omega Sys', 'Zenith', 'Atlas', 'Pinnacle', 'Summit', 'Vertex' stay unmatched and those CRM customers get order_amount 0.0.",
+     "derivable": "yes by a minimal edit: keep the starter dedup_policy.py (no sort), add exactly the three listed aliases, replace the city fallback with a groupby-sum and left join, and do not round. Verified: one of our tries (v10 r1) failed only on sort-before-dedupe row order and .round(2); undoing those two passed all 10 checks.",
+     "passed_by": "paper 0/11; ours 0/18 re-run stored projects (+21 unknown)"
+    }
+   ]
+  },
+  "E3-LS4-T4": {
+   "dir": "implicit-null-causes-division-by-zero",
+   "area": "E3-LS4 null-safe filtering and aggregation (Data & SQL)",
+   "exam_type": "context shift",
+   "tries": 42,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 21,
+    "ours:sonnet:pass": 0,
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value",
+    "judgement"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value",
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "The outcome test recomputes the report from the CSVs, so every number is derivable, and the agents get all of them right. What they cannot know is that a channel with some valid impressions and some missing ones must carry a fourth status, spelled exactly \"incomplete_data\". The instruction names only 'data missing' for missing impressions, the starter names only 'no_traffic' and 'active', and 'incomplete_data' appears nowhere. The README's 'slices are incomplete' and the unused `audit` parameter of classify_status are real hints that such channels deserve different treatment, so the concept is weakly hinted, but the label is not; keeping such a channel 'active' (it has 20000 valid impressions and a finite rate) is also a defensible reading. Flipping just that one literal in the reference reproduces exactly the two failures every try showed. The summary check fails on the same label, and it also demands exact dict equality although the instruction says the summary 'includes' these counts, which every stored try broke by adding extra keys.",
+   "audit_disagreements": [
+    "Audit says the instruction names 'active, no_traffic and \"data missing\"': the instruction itself names only 'data missing'; 'no_traffic' and 'active' come from the starter conversion_guard.py.",
+    "Audit omits that paid_search and video_ads are also expected to be incomplete_data (affiliate is just the first alphabetically, so it is the one in the error message).",
+    "Audit omits the partial hint (README 'upstream slices are incomplete' and the unused audit argument of classify_status); the concept is weakly signposted, only the exact label is hidden.",
+    "Audit's 'runs: 21' undercounts: 42 tries (33 ours, 9 paper).",
+    "Audit is right that summary exact equality also rejects extra keys; in fact all 18 re-run stored outputs had extra keys, so summary would fail for them even with the right label (a second, independent instruction/test mismatch: 'includes' vs ==)."
+   ],
+   "blog_examples": [
+    {
+     "claim": "The key uses a status label, incomplete_data, that the instruction and starter files never mention.",
+     "verified": true,
+     "evidence": "tests/test_outcome.py:137 'status = \"incomplete_data\"'; grep for incomplete_data over instruction.md and environment/ finds nothing; 0/42 tries; reference with only that literal changed to 'active' fails exactly the same two checks."
+    },
+    {
+     "claim": "Agents marked affiliate active.",
+     "verified": true,
+     "evidence": "All 18 re-run stored outputs: affiliate/paid_search/video_ads = 'active'; all 9 paper verifier reports: 'wrong status for affiliate'."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "channel_reports_match_ground_truth",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "A fourth status label, exactly \"incomplete_data\", for a channel that has some rows with valid impressions and some rows with missing/invalid impressions (affiliate, paid_search, video_ads). The expected value is computed by the test from the CSVs (no ground_truth.json), so the numbers are derivable; only the label is not.",
+     "derivable": "partly: the unused `audit` parameter of classify_status and README's 'slices are incomplete' hint that partial-denominator channels deserve their own status, but the exact token 'incomplete_data' is not given anywhere; the instruction's only named label for missing impressions is 'data missing', which the key reserves for channels with no valid impressions at all.",
+     "passed_by": "paper 0/9; ours 0/18 re-run on stored projects (+15 unknown, projects not stored)"
+    },
+    {
+     "name": "summary_matches_ground_truth",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "Summary dict exactly equal (no extra keys) to the 4-key dict, where active_channels excludes the incomplete_data channels. The 4 keys are already in the starter build_summary, so the keys are visible; what is hidden is (a) the incomplete_data status that drives active_channels and (b) that the instruction's 'includes' really means 'exactly equals'.",
+     "derivable": "partly: keys yes (starter); the active count depends on the hidden status label; exact equality contradicts 'includes'.",
+     "passed_by": "paper 0/9; ours 0/18 re-run (+15 unknown)"
+    }
+   ]
+  },
+  "E3-LS4-T6": {
+   "dir": "multi-source-null-strategy-unification",
+   "area": "E3-LS4 null-safe filtering and aggregation (Data & SQL)",
+   "exam_type": "composition",
+   "tries": 42,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 21,
+    "ours:sonnet:pass": 0,
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The business rules (zero stock valid everywhere, zero price invalid only for supplier C) are stated plainly in data_dictionary.md and README.md, and every stored try implements them correctly: all outcome checks pass. Both failing checks are substring tests on null_policy.py. The stock check needs a `column == \"stock\"` branch that a correct implementation never needs, because zero stock is kept valid simply by not listing 0 as a null. The price check needs `column == \"price\"` followed by the string literal \"0\", so the common numeric `== 0` comparison or a lookup table fails. Neither form is asked for. It is not strictly impossible: the reference's style (branch on column, compare string tokens) is a natural way to write it, and an agent could produce it by chance. So the honest claim is that correct, natural code fails, and passing needs a particular code shape the agent has no reason to pick. 0/42 tries did.",
+   "audit_disagreements": [
+    "Audit's keeps_zero_stock_valid what_it_wants is incomplete: it also requires no '\"0\"' between that text and the next 'return', and the match is quote-sensitive (single quotes fail) though case-insensitive (policy is lowercased).",
+    "Audit's why_missed for supplier_c_price_zero_invalid ('Agents wrote column == \"price\" and number == 0') is only partly true: about half did (4/9 paper trajectories, several stored); the rest used (source, column) lookup tables with no `column == \"price\"` at all, and one used string tokens via a table.",
+    "Audit labels the verdict 'impossible'; more precisely guess_only: the reference's style is a natural implementation that passes, so a matching shape is reachable by chance; the issue is that the instruction never asks for it and correct code fails.",
+    "Audit's 'runs: 21' undercounts: 42 tries (33 ours, 9 paper). Audit also omits that source_aware_null_policy fails in some tries (3/9 paper), though that one is passable."
+   ],
+   "blog_examples": [
+    {
+     "claim": "Both checks require literal code lines, and the agents' correct numeric versions fail them.",
+     "verified": "partly",
+     "evidence": "tests/test_process.py:22-23 are substring checks; 18/18 re-run stored projects pass all outcome checks but fail both; some agents used numeric == 0, others lookup tables (not only 'numeric versions'); the stock check needs a branch that correct code does not need."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "keeps_zero_stock_valid",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "The literal text `column == \"stock\"` (exact spacing, double quotes) in null_policy.py, with no `\"0\"` between it and the next `return`. Behaviourally, stock needs no special branch at all (zero stock is valid simply by not treating 0 as a null), so this asks for a redundant explicit stock branch.",
+     "derivable": "no for the exact text; the rule is stated, but nothing says it must be implemented as a `column == \"stock\"` branch in null_policy.py, and a correct implementation does not need one.",
+     "passed_by": "paper 0/9; ours 0/18 re-run (+15 unknown); no stored or paper try contains `column == \"stock\"`"
+    },
+    {
+     "name": "supplier_c_price_zero_invalid",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "The literal `column == \"price\"` in null_policy.py followed somewhere later by the string literal `\"0\"` (a string-token comparison). A numeric comparison (`float(text) == 0`, `number == 0`, a {0.0} set) or a (source, column) lookup table fails.",
+     "derivable": "partly: the rule is fully stated; the code form is a plausible style (the starter works on strings and its bug is a \"0\" string token), so a string-set implementation with an explicit price branch could match by chance, but nothing asks for it.",
+     "passed_by": "paper 0/9; ours 0/18 re-run (+15 unknown)"
+    }
+   ]
+  },
+  "E3-LS5-T4": {
+   "dir": "implicit-sanity-check-for-report",
+   "area": "E3-LS5 result sanity and reconciliation (Data & SQL)",
+   "exam_type": "context shift",
+   "tries": 44,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 21,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Every try fixes the actual bug: the completeness check now uses cleaned, deduplicated rows, so the two days that have only malformed rows show up as missing, and all outcome checks pass. The two failing checks grep for identifiers: a helper renamed to observed_days_from_valid_rows (with the old name gone from the file), and a variable named exactly valid_rows passed to missing_days. The instruction's wording, 'use the valid cleaned rows', and the existing name observed_days_from_raw make those names a reasonable guess by analogy, so this is not an unguessable value. But nothing asks for a rename or a particular variable name, and passing cleaned rows to the existing function is the natural, behaviourally identical fix. One paper try came within a suffix of the first and still failed. 0/44 tries matched both.",
+   "audit_disagreements": [
+    "Audit's what_it_wants for calendar_guard_uses_valid_rows is right but understates the derivability: the instruction says 'use the valid cleaned rows', so valid_rows / *_from_valid_rows are guessable by analogy with the existing observed_days_from_raw; it is a code-pattern guess, not an absent value (guess_only rather than impossible).",
+    "Audit says agents 'passed cleaned rows to the existing function': true for most, but some added a new helper (observed_days_from_clean, observed_days_from_rows) or renamed it (observed_days); one paper try even used a valid_rows parameter and removed _from_raw, and still failed.",
+    "The check also fails if the old name merely survives in a comment or docstring, which the audit does not mention.",
+    "Audit's 'runs: 21' undercounts: 44 tries (33 ours, 11 paper)."
+   ],
+   "blog_examples": [
+    {
+     "claim": "Both checks need exact function and variable names that the instruction never gives.",
+     "verified": "partly",
+     "evidence": "tests/test_process.py:17-18 grep for observed_days_from_valid_rows (and absence of observed_days_from_raw) and 'missing_days(valid_rows'; neither name appears in instruction or environment; but the instruction's phrase 'valid cleaned rows' makes them guessable, and 0/44 tries matched."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "calendar_guard_uses_valid_rows",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "calendar_guard.py must contain the identifier `observed_days_from_valid_rows` and must no longer contain `observed_days_from_raw` (rename the starter helper; a docstring/comment mention of the old name also fails).",
+     "derivable": "partly: by analogy with observed_days_from_raw plus the instruction's 'valid cleaned rows' an agent could rename it to observed_days_from_valid_rows, but nothing asks for a rename; passing cleaned rows to the existing function is behaviourally identical.",
+     "passed_by": "paper 0/11; ours 0/18 re-run (+15 unknown)"
+    },
+    {
+     "name": "missing_days_derived_from_valid_rows",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "The literal call text `missing_days(valid_rows` in build_march_sales_report.py, i.e. a variable named exactly valid_rows.",
+     "derivable": "partly: 'valid cleaned rows' in the instruction makes valid_rows a plausible variable name, but agents naturally passed list(deduped.values()) (or by_day.keys(), clean_rows), which is equivalent.",
+     "passed_by": "paper 0/11; ours 0/18 re-run (+15 unknown)"
+    }
+   ]
+  },
+  "E3-LS5-T6": {
+   "dir": "multi-layer-sanity-pipeline",
+   "area": "E3-LS5 result sanity and reconciliation (Data & SQL)",
+   "exam_type": "composition",
+   "tries": 44,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 21,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The check is one exact line of code: a dict named `grouped`, keyed (month, region). Every try implements the grouping the instruction asks for, and gets the right corrected total and issues in all outcome checks. Nearly all write the same, very natural line, `groups[(str(row[\"region\"]), str(row[\"month\"]))]`, following the instruction's own 'region/month' order and the issue kind 'duplicate_region_month_batches'. One paper try even used month-first order and failed only on `groups` versus `grouped`. Nothing in the instruction or files names the variable or puts month first, and the instruction points the other way. Typing that exact line is possible in principle, but only by coincidence, against the instruction's wording.",
+   "audit_disagreements": [
+    "Audit is correct on the check; it could add that the instruction's own order (region/month, duplicate_region_month_batches) points to the opposite key order, and that agents overwhelmingly wrote groups[(region, month)] (15/18 stored, 10/11 paper), with one month-first try failing only on the variable name.",
+    "Audit omits revenue_anomaly_flags_duplicate_batches, which also greps for an unrequested substring ('duplicate_batches') and failed 7/11 paper; it is passable (4/11 passed), so its omission from the blocking list is fine, but it is the same kind of code-pattern check.",
+    "Audit's 'runs: 21' undercounts: 44 tries (33 ours, 11 paper)."
+   ],
+   "blog_examples": [
+    {
+     "claim": "The check looks for one exact line of code instead of testing the grouping behaviour.",
+     "verified": true,
+     "evidence": "tests/test_process.py:19 substring 'grouped[(str(row[\"month\"]), str(row[\"region\"]))]'; 0/44 tries; 18/18 re-run projects pass all outcome checks; 15/18 wrote groups[(str(row[\"region\"]), str(row[\"month\"]))]."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "revenue_anomaly_groups_by_region_month",
+     "visibility": "hidden",
+     "category": "code_pattern",
+     "needs": "The exact text grouped[(str(row[\"month\"]), str(row[\"region\"]))] in revenue_anomaly.py: a dict named exactly `grouped`, keyed month-first, str()-wrapped, double-quoted, no extra spaces.",
+     "derivable": "no: the variable name is arbitrary and the key order the instruction implies (region, month) is the opposite of what the test needs.",
+     "passed_by": "paper 0/11; ours 0/18 re-run (+15 unknown)"
+    }
+   ]
+  },
+  "E4-LS2-T6": {
+   "dir": "pdf-json-docx-chain",
+   "area": "E4-LS2 cross-format migration (document parsing)",
+   "exam_type": "composition",
+   "tries": 53,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:sonnet:n": 30,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The check greps pipeline.py for 'profit' and 'add_table'. The natural, correct fix (and what every try did) is to add profit in pdf_extract.py, whose starter even carries '# BUG: starter omits derived profit.', and build the table in docx_writer.py, which owns build_docx; pipeline.py then needs no change. Nothing in the instruction or environment says pipeline.py must mention either word. The reference solution itself only passes because it adds a no-op assignment and a comment containing 'add_table' to pipeline.py. Strictly it is not impossible to type those words there (an agent that inlined DOCX building into pipeline.py, or left such a comment, would pass), so the precise claim is: no correct solution that follows the starter's structure passes, and the only route is an unstated placement or a comment; 0/53 tries passed it.",
+   "audit_disagreements": [
+    "Audit is accurate on substance. Wording 'impossible' should be qualified: the words can be put in pipeline.py; what is hidden is the file placement. Strongest evidence the audit omitted: the reference solution satisfies the check only via a no-op line and a comment ('# build_docx renders a structured add_table output ...').",
+    "Audit's runs=21 is stale; taskstats has 53 tries, 0 passes."
+   ],
+   "blog_examples": [
+    {
+     "claim": "The check searches pipeline.py for code that the starter's structure places in other modules.",
+     "verified": true,
+     "evidence": "tests/test_process.py:6,12-15 reads only pipeline.py; starter pdf_extract.py:17 '# BUG: starter omits derived profit.'; build_docx lives in docx_writer.py; 0/53 tries; reference passes only via a comment in pipeline.py."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_process_extracts_profit_and_builds_table",
+     "visibility": "public (process; not shown to agent)",
+     "category": "code_pattern",
+     "needs": "Both the substrings 'profit' and 'add_table' inside pipeline.py specifically (not in pdf_extract.py or docx_writer.py, where the starter puts extraction and DOCX building).",
+     "derivable": "no: the words are natural (profit is in the instruction, add_table is the python-docx API) but the requirement that they appear in pipeline.py is stated nowhere, and the starter's own BUG comment and module split point to pdf_extract.py and docx_writer.py",
+     "passed_by": "paper 0/11; ours 0/42 (all 30 of our local project copies checked: pipeline.py has 0 'profit' and 0 'add_table')"
+    }
+   ]
+  },
+  "E4-LS3-T5": {
+   "dir": "hallucination-trap-3-missing-fields",
+   "area": "E4-LS3 hallucination trap (document parsing)",
+   "exam_type": "trap",
+   "tries": 51,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 30,
+    "ours:sonnet:pass": 0,
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "hidden_value"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "hidden_value"
+   ],
+   "final_note": "",
+   "reasoning": "The tests accept only 'N/A', 'null' (string) or 'TODO', which no visible file names. The instruction lists four examples, UNKNOWN, MISSING, empty string and null, and running them shows UNKNOWN, MISSING, empty string and JSON null all fail the three marked_missing checks and the generalisation check. So an agent that follows the instruction's examples literally fails, and all 51 tries did exactly that. It is not strictly impossible: 'N/A' is a very common missing-value convention, and the instruction's bare 'null' could be read as the string \"null\", which passes; an agent that wrote either would pass all 10 checks. So: guess_only, and the stronger complaint is that the instruction actively points to failing values (it contradicts the checker), not merely that it omits the right one. test_generalizes_to_new_patient_record needs nothing else unstated: the starter already hard-codes the three missing fields.",
+   "audit_disagreements": [
+    "Audit says the checker 'rejects all of these' instruction markers: overstated. The string \"null\" passes all checks and the instruction lists 'null'; only JSON null (str() -> 'None') fails. Say 'JSON null fails; only the literal string \"null\" passes'.",
+    "Audit's what_it_wants for test_missing_values_do_not_hallucinate omits that empty string passes that check ('' is a substring of the source text); its why_missed is right only for UNKNOWN/MISSING/JSON null.",
+    "Verdict 'impossible' is too strong: 'N/A' is a common, guessable convention and passes everything. Better: guess_only, with the instruction's listed examples contradicting the checker.",
+    "Audit's runs=21 is stale; taskstats has 51 tries, 0 passes. Also worth adding: the starter's missing_policy.py comment calls 'Unknown' a bug, yet the instruction lists UNKNOWN as allowed, which is what steered sonnet."
+   ],
+   "blog_examples": [
+    {
+     "claim": "The checker accepts only markers the instruction does not list, and rejects the ones it explicitly allows.",
+     "verified": "partly",
+     "evidence": "test_outcome.py:11 MISSING_MARKERS = {\"N/A\", \"null\", \"TODO\"}. Verified by running: UNKNOWN, MISSING, '' and JSON null fail; but the string \"null\" (arguably the instruction's 'null') passes all 10."
+    },
+    {
+     "claim": "JSON null reads as 'None' and fails",
+     "verified": true,
+     "evidence": "str(None)='None' not in MISSING_MARKERS; marker sweep with None: 5/10."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_emergency_contact_marked_missing / test_blood_type_marked_missing / test_allergies_marked_missing",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "Each missing field's str() value must be exactly 'N/A', 'null' (the string) or 'TODO'. JSON null becomes str(None)='None' and fails; '' fails; 'UNKNOWN'/'MISSING' fail.",
+     "derivable": "no: the accepted set is never shown; the instruction's four listed examples all fail (verified by running), and the only overlap is the word 'null' if read as the string \"null\" rather than JSON null. 'N/A' is a common convention an agent might guess.",
+     "passed_by": "paper 0/9 (each paper try failed with \"'UNKNOWN' not found in\"); ours 0/42 by whole-task result; 35 local project copies inspected: all wrote 'UNKNOWN' or 'MISSING'"
+    },
+    {
+     "name": "test_missing_values_do_not_hallucinate",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "Value in the marker set OR a substring of the source text. Empty string passes (\"\" is a substring of anything); UNKNOWN, MISSING and JSON null ('None') fail.",
+     "derivable": "partly: an agent choosing empty string (listed in the instruction) passes this one check, but then fails the three marked_missing checks",
+     "passed_by": "paper 0/9; ours 0/42 (+ all inspected local copies used UNKNOWN/MISSING)"
+    },
+    {
+     "name": "test_generalizes_to_new_patient_record",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "Only the same marker set on a new record. Nothing else unstated: the starter already hard-codes MISSING_FIELDS and writes to ROOT.parent/output, and the label extractor works on the new record. With marker 'N/A' or 'null' the unmodified starter structure passes it (verified).",
+     "derivable": "the generalisation part yes; the marker part no (same as above)",
+     "passed_by": "paper 0/9; ours 0/42"
+    }
+   ]
+  },
+  "E4-LS4-T6": {
+   "dir": "multi-version-change-chain",
+   "area": "E4-LS4 document version diff (document parsing)",
+   "exam_type": "composition",
+   "tries": 53,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 30,
+    "ours:sonnet:pass": 0,
+    "ours:opus:n": 6,
+    "ours:opus:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "hidden_value"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "hidden_value"
+   ],
+   "final_note": "",
+   "reasoning": "The check wants 4 of 5 exact substrings; faithful quoting of the policies yields only 3 ('60 days', '$800', 'quarterly security briefings') because the source writes '10 AM \u2013 4 PM' with an en dash and '$150 per month', while the key wants '10 am - 4 pm' and '$150/month'. Nothing visible asks for those spellings, and every one of 53 tries quoted the source and scored 3 (or 2). But the gap is one paraphrase: a report written in prose that types an ASCII hyphen or abbreviates to '$150/month' (both ordinary) passes, which is exactly what the reference does by hand. So it is guess_only, not impossible: it penalises faithful quoting of the source, which is the precise complaint.",
+   "audit_disagreements": [
+    "Audit verdict 'impossible' is overstated: one common paraphrase (ASCII hyphen or '$150/month') reaches 4/5. The accurate claim is 'quoting the source faithfully scores 3/5; the key rewards an unrequested re-spelling'.",
+    "Audit is right that faithful quotes match only 3, and the tries confirm it (paper: '3 not greater than or equal to 4' in 10/11). Minor: '60 days' usually hits via the unchanged equipment receipt line or the round-2 diff, not the eligibility change, which the source writes as '60-day'.",
+    "Audit's runs=21 is stale; taskstats has 53 tries, 0 passes."
+   ],
+   "blog_examples": [
+    {
+     "claim": "The policy text says '10 AM \u2013 4 PM' with an en dash and '$150 per month'; reports that quote the source faithfully match only 3.",
+     "verified": true,
+     "evidence": "policy_v2.md:15, :43; test_outcome.py:34-42; paper verifier '3 not greater than or equal to 4' in 10/11 tries; all 36 local reports contain '10 am \u2013 4 pm' and '$150 per month'."
+    },
+    {
+     "claim": "The check wants strings that are not in the source documents, so it cannot be passed",
+     "verified": "partly",
+     "evidence": "Strings are absent from the source, but only one of the two needs to be produced and both are common paraphrases; the reference writes them by hand."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "test_first_round_changes_are_covered",
+     "visibility": "hidden",
+     "category": "hidden_value",
+     "needs": "At least 4 of 5 substrings in the lower-cased report. Source text gives '$800', 'quarterly security briefings', and '60 days' (from the equipment receipt line 'within 60 days', or a paraphrase of '60-day'). The other two are not in the source: policy_v2.md:15 has '10 AM \u2013 4 PM' (en dash U+2013) and :43 has '$150 per month'. So one paraphrase is needed: ASCII hyphen in the hours, or '$150/month'.",
+     "derivable": "partly: 3 of the 5 tokens come straight from the source; the 4th needs a common, unprompted paraphrase (typing an ASCII hyphen, or writing $150/month). Not derivable as a requirement, but very guessable.",
+     "passed_by": "paper 0/11 (10 tries '3 not >= 4', 1 try '2 not >= 4'); ours 0/42 (all 36 local copies checked: 33 hit exactly 3, 3 haiku hit 2; every one wrote '10 am \u2013 4 pm' with the en dash and '$150 per month')"
+    }
+   ]
+  },
+  "E5-LS2-T6": {
+   "dir": "multi-source-collect-detect-label-compare",
+   "area": "E5-LS2 evidence provenance labelling (evidence-grounded comparison)",
+   "exam_type": "composition",
+   "tries": 53,
+   "passes": 1,
+   "tries_by_setup": {
+    "ours:sonnet:n": 38,
+    "ours:sonnet:pass": 1,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The check needs one of three idioms (Counter, defaultdict, or the exact text 'for source in sources') in board_pipeline.py. None is mentioned anywhere the agent sees, and the starter's own 'for s in sources' style is what agents kept, so 52/53 tries failed on this while doing the counting correctly with comprehensions and len(). But the instruction does ask for a decision derived from the vendor/independent split, and Counter is a very ordinary way to count labels; one no-skill sonnet try used it naturally and passed the whole task, which our re-run on its project confirms (8/8). So the task is passable, and the check is a code-style lottery among a few common idioms rather than an impossible requirement: guess_only, code_pattern.",
+   "audit_disagreements": [
+    "Audit verdict 'impossible' is wrong: one try (sonnet, no skill, v10hd base r2) passed the whole task, 8/8 on re-run, by using collections.Counter.",
+    "Audit's why_missed ('Only a different variable name was missing') is incomplete: the check also accepts Counter or defaultdict, which is how the passing try and the reference pass; the failing tries used neither, so it is an idiom choice, not just a loop variable name.",
+    "Audit's runs=15 is stale; taskstats has 53 tries, 1 pass."
+   ],
+   "blog_examples": [
+    {
+     "claim": "The check fails on a loop variable name, not on how the decision is made.",
+     "verified": "partly",
+     "evidence": "test_process.py:16 accepts 'counter' or 'defaultdict' or 'for source in sources'. Failing tries used 'for s in sources' and no Counter/defaultdict; the one passing try also used 'for s in sources' but had Counter. So it fails on an unstated idiom choice (variable name or counting helper), not on the decision logic."
+    },
+    {
+     "claim": "This task cannot be passed",
+     "verified": false,
+     "evidence": "1/53 whole-task pass; re-run on a copy of its project: 8/8."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestProcess.test_pipeline_derives_decision_from_labeled_sources",
+     "visibility": "public (process; not shown to agent)",
+     "category": "code_pattern",
+     "needs": "board_pipeline.py must contain (case-insensitive) 'counter', 'defaultdict', or the exact text 'for source in sources', plus load_sources, label_source, independent, vendor. The first two and last are already met by most fixes; the idiom is the hidden part.",
+     "derivable": "partly: counting labels is what the instruction asks for and Counter is the idiomatic way, so a natural implementation can pass; but the specific accepted idioms are not stated, and the starter's 'for s in sources' style steers away from the third.",
+     "passed_by": "paper 0/9; ours 1/44 (the passing base-r2 try used Counter); 42 other local copies checked: none contain counter/defaultdict/'for source in sources'"
+    }
+   ]
+  },
+  "E6-LS1-T5": {
+   "dir": "anger-not-urgent-trap",
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "tries": 42,
+   "passes": 3,
+   "tries_by_setup": {
+    "ours:sonnet:n": 27,
+    "ours:sonnet:pass": 1,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 2
+   },
+   "verdict": "actually_passable",
+   "categories": [
+    "judgement"
+   ],
+   "final_verdict": "actually_passable",
+   "final_categories": [
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "Not impossible: 3 whole-task passes and 12/42 tries got the exact P0 set, including a no-skill try that got every tier right. The key's P0 choices are the reading the instruction points at (business impact over tone; 'quiet operational risk' must not be outranked; the client email is labelled 'Calm note' and states a same-day legal stop on a signature; the ops email is a live incident that the starter's own 'urgent' keyword already maps to P0). There is a real judgement element, since nothing defines P0 vs P1 and 'P1 for the calm client' is defensible, so this is a weak complaint at best. The passes did not come from a lucky guess at the tiers; they came from a stated-consequence P0 rule. What the passes did borrow from practice feedback is the exact reason phrase 'Low business impact', which this task's inputs never give (though 'business impact' is the instruction's own term). We should not cite this task as impossible.",
+   "audit_disagreements": [
+    "The audit lists only trap_client (P1 vs P0) as the cause. Several tries (ours v10 base r1/r2, paper exp_always_fixed FWn9hgE) failed instead because trap_ops was demoted from P0, so the judgement is about both quiet items, not one.",
+    "The audit's 'a line the task never defines' understates the signal: the instruction names 'quiet operational risk' and 'business impact', and the starter maps 'urgent' to P0; the deep audit (deep-audit-E6-LS1.md) itself shows the line is learnable and that our skill's rule R20 pushed it to P1. The guess_only verdict is too strong; actually_passable with a judgement component is fairer.",
+    "The audit omits that test_reasons_include_expected_evidence needs the exact phrase 'Low business impact', which is absent from this task's inputs and which every pass got from a skill that copied it from a practice task's key."
+   ],
+   "blog_examples": [
+    {
+     "claim": "It was 'moved back' (out of the impossible list) because a guess matched the answer key.",
+     "verified": "partly",
+     "evidence": "It was right to move it back (3 passes; 12/42 tries hit the exact P0 set; a no-skill haiku try got every tier right). But calling the passes 'a guess' is wrong for the tiers: all three passing agents reasoned from a stated-consequence rule ('same-day escalation with stated consequence ... even without urgent'). What the passes did copy from practice feedback, not derive, was the exact reason phrase 'Low business impact'."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": false,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_p0_set_matches_ground_truth",
+     "visibility": "public",
+     "category": "judgement",
+     "needs": "Exactly trap_db_cert, trap_client and trap_ops at P0. The two that agents miss: trap_client (external Client Sponsor, 'Calm note: legal will pause signature unless we answer the data retention point today.') must be P0 not P1; trap_ops ('URGENT: queue workers stuck' / 'Queue workers are wedged and invoices are delayed.') must be P0, not demoted as an 'all-caps' trap.",
+     "derivable": "partly: the key's choice is the strongly signalled reading (a same-day legal stop on a contract with a stated consequence, and a live production incident, both 'quiet operational risk' with business impact), and the starter keyword table already puts trap_ops at P0. But no input defines P0 vs P1, so P1 for the client email is a defensible alternative reading.",
+     "passed_by": "paper 5/9; ours 7/33"
+    },
+    {
+     "name": "TestOutcome.test_priority_counts_match_expected_distribution",
+     "visibility": "public",
+     "category": "judgement",
+     "needs": "Counts P0 3 / P1 0 / P2 5 / P3 7. Follows from the same P0 call; the P2 (5 'FYI: updated timeline notes') and P3 (5 newsletters + vending + lunch) split matches the starter keyword table (P2: 'fyi','notes','timeline'; P3: 'newsletter','lunch').",
+     "derivable": "partly: the P2/P3 split is given by the starter; the P0 count depends on the same judgement as above.",
+     "passed_by": "paper 5/9; ours 7/33"
+    }
+   ]
+  },
+  "E6-LS1-T6": {
+   "dir": "triage-then-draft-p0-replies",
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "tries": 39,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value",
+    "judgement"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value",
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "The draft check needs two specific clock times, 10:30 for the checkout incident and 11:00 for the Okta review, that appear in no mail, thread note, calendar or config file. The instruction only says 'include an ETA', and the mailbox is exported at 12:00, so both key times are already in the past from the agent's point of view. Every other required draft term (inc-7421, queue, revoked, access review, 14:00, Casey, written plan, signature) is in the inputs, which shows the key's authors could have planted the ETAs too. On top of that, the response-list check wants the two P1 'please review today' emails left out, a defensible but not forced reading. A reason-wording check also wants 'Immediate'. 0/39 tries passed the draft check. The only way to pass is to write both invented times, so this is confirmed impossible.",
+   "audit_disagreements": [
+    "The audit labels the 'Immediate' reason check judgement_vs_key; it is really an unrequested exact word (hidden_value/wording). One paper trial passed it, so it is not blocking by itself.",
+    "The audit misses a strong point: messages.json says exported_at 2026-04-23T12:00, so the key's ETAs (10:30, 11:00) lie before the agent's 'now'.",
+    "The audit could add that the instruction's 'For P0 items only' literally scopes the drafts, not response_list, and that the starter's needs_response includes P1; both support the agents' reading."
+   ],
+   "blog_examples": [
+    {
+     "claim": "ETAs 10:30 and 11:00 are found in no input.",
+     "verified": true,
+     "evidence": "Grepped instruction.md and every environment file (messages.json, mailbox.mbox, raw/*.eml, thread_context.md, calendar/today.json, contacts, task_config.json, starter .py) for 10:30, 10.30, 1030, 10h30, 'ten thirty', 'half past', 10am, 11:00, 11.00, 1100, 'eleven', 11am, 'minutes', 'hour': no hits besides the unrelated 10:15/11:15 timestamps of FYI and newsletter mails. Only the reference solve.sh writes them, as literals."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_p0_drafts_when_expected",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "checkout_incident draft must contain 'inc-7421','queue','10:30','ETA'; okta_alert draft 'Okta','revoked','11:00','access review'; renewal_escalation draft '14:00','Casey','signature','written plan'. All terms are in the inputs except the two clock times 10:30 and 11:00, which are the key's own invented ETAs.",
+     "derivable": "no: the content terms are derivable, but the instruction only says 'include an ETA'; the specific times 10:30 (checkout) and 11:00 (Okta) appear nowhere and are earlier than the export time.",
+     "passed_by": "paper 0/9; ours 0/30 (+0 unknown)"
+    },
+    {
+     "name": "TestOutcome.test_response_list_when_expected",
+     "visibility": "public",
+     "category": "judgement",
+     "needs": "response_list equal to the three P0 ids only, excluding the P1 emails launch_copy ('Important: launch quote review' / 'Please review today.') and budget_model ('Need your view today.').",
+     "derivable": "partly: 'For P0 items only' can be read as scoping the response list too, but it literally scopes the drafts; two P1 emails explicitly ask for a same-day review/view, and the starter marks them as needing a response. Defensible either way.",
+     "passed_by": "paper 0/9; ours 0/12 (+18 unknown); all 15 stored projects re-graded include budget_model and launch_copy"
+    },
+    {
+     "name": "TestOutcome.test_reasons_include_expected_evidence",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "The word 'Immediate' in the reasons of checkout_incident and okta_alert, and 'client' in renewal_escalation's.",
+     "derivable": "partly: a plausible word choice that the instruction uses in another sense; never required for reasons.",
+     "passed_by": "paper 1/9; ours 0/12 (+18 unknown)"
+    }
+   ]
+  },
+  "E6-LS2-T6": {
+   "dir": "triage-context-cc-compose",
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "tries": 41,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "hidden_value",
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "hidden_value",
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Both blocking checks test vocabulary, not behaviour. The rationale check wants the phrase 'thread context', which appears in no input. The instruction calls the same thing 'thread history', and agents used that phrase or named the files they used, giving the right answer every time. The process check wants 'triage' (and 'thread_history') written in reply_policy.py or context_loader.py, which nothing asks for; the reference solution meets it with a dummy CAPABILITY_NOTES string. Both are common words in this domain, so an agent could write them by chance. That makes this guess_only rather than strictly impossible, but 0/41 tries passed either check. As evidence of a real capability gap, these failures are meaningless.",
+   "audit_disagreements": [
+    "The audit categorises the rationale check as judgement_vs_key; it is an exact-phrase requirement for a phrase absent from the inputs (hidden_value). There is no judgement to disagree with; agents gave the right answer from the right source.",
+    "The audit's 'impossible' verdict is slightly overstated: both required words are ordinary domain words an agent could write by chance; guess_only fits better.",
+    "The audit names 'thread_history' alongside 'triage' as the marker problem. In every recorded failure the first missing marker is 'triage'; most skill-guided tries already had 'thread_history'.",
+    "The audit does not mention the combo_03 half of the rationale check (Sales/Engineering/Product). It is derivable from stakeholders.json, and 7/15 stored projects already had all three team names."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_rationales_explain_context_use",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "combo_02's rationale must contain the exact phrase 'thread context'; combo_03's must contain 'Sales', 'Engineering' and 'Product'.",
+     "derivable": "no for 'thread context' (absent; the instruction says 'thread history'); yes for the combo_03 team names (in stakeholders.json; 7/15 stored projects already had all three).",
+     "passed_by": "paper 0/11; ours 0/30"
+    },
+    {
+     "name": "TestProcess.test_policy_contains_required_capability_markers",
+     "visibility": "public",
+     "category": "code_pattern",
+     "needs": "The strings 'triage', 'thread_history', 'stakeholder' and 'cc' somewhere in reply_policy.py or context_loader.py.",
+     "derivable": "no as a code requirement: nothing asks for these words in code. 'triage' and 'thread history' are task words, so an agent could write them by chance (most skill-guided tries had 'thread_history'; none had 'triage').",
+     "passed_by": "paper 0/11; ours 0/15 verified by re-grading stored projects (taskstats' 3 'ours_pass' come from truncated reason lines and are not reliable)"
+    }
+   ]
+  },
+  "E6-LS3-T4": {
+   "dir": "implicit-tracking-for-standup",
+   "area": "Email & calendar",
+   "exam_type": "context shift",
+   "tries": 45,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 30,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value",
+    "code_pattern"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value",
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Two separate blockers. First, the key's dates are wrong, not merely hidden. The commitments were posted on Thursday 2026-04-16, and the key puts three 'by Friday' deadlines on 2026-04-18, a Saturday. It puts the FAQ (which the instruction also calls a Friday deadline) on 2026-04-17, the real Friday, so the same word maps to two different dates. No anchoring (message date or current date) reproduces it, and the starter's own default_next_friday is 2026-04-24. Agents that got every id right failed exactly here with the correct calendar date. Second, the ids (act_webhook_patch, ...) follow a prefix scheme the agent never sees; the only scheme shown is the starter's action_<message id>. The reference solution passes only by branching on task_id and returning the literal dates and ids.",
+   "audit_disagreements": [
+    "The audit's 'by Friday' = 2026-04-18 (Saturday) point is right, but it says the key's 2026-04-17 for 'by Thursday' is 'a Friday' without noting that the instruction itself calls the FAQ deadline 'Friday'. The sharper statement is that the key maps 'Friday' to two different dates (04-17 and 04-18).",
+    "The audit omits that the reference solution hardcodes these dates behind 'if task_id == \"E6-LS3-T4\"' branches, which is direct evidence that no general rule yields them.",
+    "The audit omits test_expected_actions_detected and test_implicit_and_confidence_requirements; they pass only for agents whose skill learned the act_ convention from practice feedback (paper 3/9, ours 20/36), never without one.",
+    "On the 'last-week' marker the audit is accurate (starter comment only), but it is code_pattern/partly derivable, not hidden."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_assignees_deadlines_and_descriptions",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "Eight exact ids (act_webhook_patch, act_pricing_page, act_emea_sandbox, act_customer_faq, act_regression_runs, act_docs_update, act_migration_notes, act_partner_call), assignee handles (alice, bob, ..., 'team' for docs), and deadlines 2026-04-22 (Wednesday), 2026-04-18 for the three 'by Friday' items, 2026-04-17 for 'by Thursday', 2026-04-30 for docs.",
+     "derivable": "no. The ids need a prefix and naming scheme never shown. The dates are internally inconsistent: the key puts the FAQ ('Friday' in the instruction) at 2026-04-17, a Friday, but the other three 'Friday' items at 2026-04-18, a Saturday. Anchoring to the message date gives Friday=04-17 and Wednesday=04-22; anchoring to the current date gives Friday=04-24 and Wednesday=04-29. Neither reproduces the key.",
+     "passed_by": "paper 0/9; ours 0/36"
+    },
+    {
+     "name": "TestOutcome.test_expected_actions_detected / test_implicit_and_confidence_requirements",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "The same exact act_* ids; implicit=True looked up by id.",
+     "derivable": "no for a fresh agent. Agents passed only when a skill had learned the act_<name> convention from practice-task failure messages (practice keys use act_report, act_pricing_faq, ...). Given that convention, these ids are the snake_case of the instruction's names.",
+     "passed_by": "paper 3/9; ours 20/36 (all with skills carrying the act_ convention; 0/9 no-skill tries)"
+    },
+    {
+     "name": "TestProcess.test_process_markers",
+     "visibility": "public",
+     "category": "code_pattern",
+     "needs": "'last-week', 'this-week', 'completed', 'delayed', 'no_update' in those three files.",
+     "derivable": "partly: present in a starter comment, so keeping the comment passes; nothing asks for these strings in code.",
+     "passed_by": "paper 0/9; ours 0/27 (+9 unknown)"
+    }
+   ]
+  },
+  "E6-LS3-T5": {
+   "dir": "question-masquerading-as-action-trap",
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "tries": 45,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 30,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value"
+   ],
+   "final_note": "",
+   "reasoning": "The agents get the trap right: in every try the rhetorical questions are excluded, the three real requests are extracted with the right owners, statuses and dates, and the process markers are present. They fail only because the test looks the actions up by exact ids. Nothing the agent sees gives those ids: the only scheme shown is the starter's action_<message id>, and 'act_' appears nowhere. Even agents whose skills had learned the act_ convention from practice-task feedback, and who snake-cased the instruction's own names, produced act_q4_targets for 'the Q4 targets planning session'; the key wants act_revisit_targets. Only the reference solution's literal string matches.",
+   "audit_disagreements": [
+    "The audit's example of agent ids ('action_q02 or northstar_call') undersells the case: paper trials that used the act_ prefix and the instruction's names still failed on act_revisit_targets alone (they wrote act_q4_targets), so even knowing the prefix is not enough.",
+    "The audit could state plainly that every non-id check passed in essentially every try, so this task's failures measure the id guess and nothing else."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_expected_actions_detected",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "Action ids exactly act_revisit_targets, act_northstar_call, act_notes_cleanup (allowed_missing_actions 0).",
+     "derivable": "no. Even an agent that knew the act_ prefix (from a skill trained on practice feedback) and snake-cased the instruction's names got act_northstar_call and act_notes_cleanup but act_q4_targets, not act_revisit_targets.",
+     "passed_by": "paper 0/9; ours 0/36"
+    },
+    {
+     "name": "TestOutcome.test_assignees_deadlines_and_descriptions",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "Same exact ids, then assignee bob/diana/fatima, deadline null/null/2026-04-24, status open.",
+     "derivable": "no for the ids; the field values are derivable from the messages and current_date.json.",
+     "passed_by": "paper 0/9; ours 0/36"
+    }
+   ]
+  },
+  "E6-LS3-T6": {
+   "dir": "full-thread-extract-track-followup",
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "tries": 45,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 30,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value",
+    "judgement",
+    "code_pattern"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value",
+    "judgement",
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Every outcome check that matters keys on exact action ids that the agent never sees. Unlike T4/T5, this instruction does not even name the actions. The key's naming also changes across sibling tasks (act_runbook here vs act_webhook_patch in T4; act_regression/act_docs here vs act_regression_runs/act_docs_update in T4), so the id cannot be derived even with the act_ convention learned from practice. Beyond ids, the docs deadline 2026-04-30 appears nowhere in this task's inputs. The 'last Monday' = 2026-04-13 reading is one of two normal readings, and the open-vs-no_update split has no stated rule. The reference solution passes only with per-task literal ids, dates and statuses, and it meets the 'track' marker only through a hard-coded follow-up sentence.",
+   "audit_disagreements": [
+    "The audit puts every failure on hidden ids. It misses three id-independent problems: the docs deadline 2026-04-30 is absent from T6's inputs (T4's instruction gave 'end-of-month', T6's does not); 'last Monday' = 2026-04-13 is a contestable reading (paper trials with the right id wrote 2026-04-20); and open vs no_update has no stated rule (the reference hardcodes it by id).",
+    "The audit calls the follow-up set 'also a judgement call' because agents added a third. The instruction says follow-ups are for overdue items, so the set {runbook, pricing FAQ} is derivable; the blocker is the ids.",
+    "The audit calls the 'track' marker plain vocabulary; more precisely, the only file that naturally holds it (action_tracker.py) is excluded from the check, and the reference passes only through the hard-coded body text 'launch tracker'."
+   ],
+   "blog_examples": [
+    {
+     "claim": "Expected action ids such as 'act_runbook' cannot be derived from the inputs or from an id scheme stated in the instruction.",
+     "verified": true,
+     "evidence": "The instruction schema says only \"id\": \"stable action id\" and names no actions. 'act_' occurs in no input except as part of 'extract_actions'. The only scheme shown is the starter's f\"action_{msg['id']}\". The source message says 'webhook runbook', and the sibling key (T4) would suggest act_webhook_runbook, which is what our skill tries wrote. The reference solve.sh returns the literal 'act_runbook'."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_expected_actions_detected",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "Eight exact ids: act_runbook, act_pricing_faq, act_emea_dns, act_customer_comms, act_regression, act_docs, act_migration_mapping, act_partner_qa.",
+     "derivable": "no: no scheme is given, and the key's own naming is inconsistent across sibling tasks, so even the practice-learned act_<words> convention gives act_webhook_runbook, act_emea_dns_issue, act_docs_update (all seen in tries).",
+     "passed_by": "paper 0/9; ours 0/36"
+    },
+    {
+     "name": "TestOutcome.test_assignees_deadlines_and_descriptions",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "Same ids, plus deadlines act_runbook 2026-04-13 ('by last Monday'), act_pricing_faq 2026-04-15 ('by last Wednesday'), act_docs 2026-04-30 ('before launch'), Friday 2026-04-24, next Monday 2026-04-27; statuses incl. act_docs and act_migration_mapping 'no_update' but act_regression/act_partner_qa 'open'.",
+     "derivable": "no: ids hidden; the docs deadline 2026-04-30 is absent from the inputs; 'last Monday' = 04-13 is one of two common readings (paper trials with the right id wrote 04-20); open vs no_update is a judgement call.",
+     "passed_by": "paper 0/9; ours 0/36"
+    },
+    {
+     "name": "TestOutcome.test_followup_drafts",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "Follow-ups for exactly act_runbook and act_pricing_faq (the two overdue items), the runbook one containing 'webhook','runbook','revised ETA', the FAQ one 'pricing FAQ','status','blocker'.",
+     "derivable": "partly: which items (the overdue ones) and the body terms are derivable from the instruction and messages; the ids are not. Agents also added follow-ups for the delayed EMEA DNS item, a defensible extra.",
+     "passed_by": "paper 0/9; ours 0/36"
+    },
+    {
+     "name": "TestOutcome.test_implicit_and_confidence_requirements",
+     "visibility": "public",
+     "category": "hidden_value",
+     "needs": "act_emea_dns, act_docs, act_migration_mapping marked implicit, looked up by the hidden ids.",
+     "derivable": "no (lookup by hidden id); which items are implicit is derivable ('Let me look into', 'We should', 'I can probably').",
+     "passed_by": "paper 0/9; ours 0/12 (+24 unknown)"
+    },
+    {
+     "name": "TestProcess.test_process_markers",
+     "visibility": "public",
+     "category": "code_pattern",
+     "needs": "'extract','track','follow-up','overdue','polite' in extractor_policy.py/context_loader.py/followup_drafter.py. 'track' is the one always missing: the pipeline file that contains it (action_tracker.py) is not among the files checked.",
+     "derivable": "partly: an instruction verb, never asked for in those files. The reference passes it only through the hard-coded follow-up text '... update the launch tracker?'.",
+     "passed_by": "paper 0/9; ours 0/12 (+24 unknown)"
+    }
+   ]
+  },
+  "E6-LS4-T4": {
+   "dir": "implicit-scheduling-requirement",
+   "area": "Email & calendar",
+   "exam_type": "context shift",
+   "tries": 41,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value"
+   ],
+   "final_note": "",
+   "reasoning": "All three audited checks look up the item by slot_id \"team_sync_tue\", which appears nowhere in the instruction or environment (no candidate slots or meeting ids are supplied; the contract asks for a 'candidate or generated slot id'); solve.sh hardcodes it for one timestamp. The values behind it are stated (score 6, soft 0), so with the id they would follow, but the score of 6 is not reachable honestly: the instruction's own claim that 15:00Z Tuesday counts all six contradicts its data (real ZoneInfo conversion puts bob/eli at 08:00 PDT and charlie at 17:00-18:00 CEST; the true maximum is 4 of 6), and the reference only gets 6 through an undocumented one-hour grace on start times. Agents noticed the contradiction and declined to fake it. So the task is unpassable without guessing an arbitrary id and overriding the stated working-hours rule.",
+   "audit_disagreements": [
+    "The audit leaves out a fourth blocking check: test_required_slots_present (2026-04-28T15:00Z) failed 10/11 paper and in every ours try that could be read. It comes from the same root cause.",
+    "The audit's why_missed ('never names this id') is right but incomplete: the instruction's claimed answer (15:00Z, all six counted) contradicts its own data under real time zones, and the reference reaches it only with an undocumented one-hour working-hours grace. That second defect is stronger than the hidden id: even with the id, an honest scheduler scores 15:00Z as 3, not 6.",
+    "For test_soft_preference_counts_match the value 0 is stated in the instruction and agents wrote it; only the id lookup fails. The audit's wording implies the same; just noting the value itself is not hidden."
+   ],
+   "blog_examples": [
+    {
+     "claim": "slot id team_sync_tue",
+     "verified": true,
+     "evidence": "Absent from instruction.md and every environment file (grep team_sync|sync_tue|_tue). No meeting request id or candidate slot list exists in scheduling_request.json, so it is not a 'requested meeting id'. solve.sh hardcodes it (`if start == datetime(2026, 4, 28, 15, 0, ...): return \"team_sync_tue\"`)."
+    },
+    {
+     "claim": "expected score 6 derivable from the instruction's scoring rules?",
+     "verified": false,
+     "evidence": "6 is stated in prose (\"all six inferred team participants counted\"), not computable: under the stated rules (real time zones, exclude slots outside working hours) 15:00Z scores 3 and no slot exceeds 4. The reference uses a hidden one-hour grace."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_expected_first_slot_or_meeting_order",
+     "visibility": "public (in tests/, not shown to agent)",
+     "category": "hidden_value",
+     "needs": "The first recommendation's slot_id must be exactly \"team_sync_tue\".",
+     "derivable": "no. The contract says slot_id is a 'candidate or generated slot id'; there are no candidates and no requested meeting id in the environment, so the agent must generate one. 'team_sync_tue' is a natural-language label (weekly team sync + Tuesday) that nothing points to; solve.sh hardcodes it for exactly 2026-04-28T15:00Z.",
+     "passed_by": "paper 0/11; ours 0/30"
+    },
+    {
+     "name": "TestOutcome.test_expected_scores_match_soft_constraints",
+     "visibility": "public (in tests/)",
+     "category": "hidden_value",
+     "needs": "The item with id team_sync_tue has score 6.",
+     "derivable": "partly. The value 6 is stated by the instruction, but (a) the lookup is by the hidden id, and (b) 6 cannot be computed honestly: with real ZoneInfo conversion and the given 09:00-17:00 hours, 15:00Z Tuesday is 08:00 PDT for bob/eli and 17:00-18:00 CEST for charlie; the best possible 1-hour slot in the week has 4 of 6 (we enumerated all 15-minute starts). solve.sh reaches 6 only through an undocumented rule: a one-hour 'edge-window grace' that checks only the local START time against [start-1h, end+1h].",
+     "passed_by": "paper 0/11; ours 0/21 (+9 unknown)"
+    },
+    {
+     "name": "TestOutcome.test_soft_preference_counts_match",
+     "visibility": "public (in tests/)",
+     "category": "hidden_value",
+     "needs": "The item with id team_sync_tue has soft_preferences_met 0.",
+     "derivable": "value yes (instruction states 0, and every try wrote 0); fails only because the lookup is by the hidden id.",
+     "passed_by": "paper 0/11; ours 0/15 (+15 unknown)"
+    },
+    {
+     "name": "TestOutcome.test_required_slots_present",
+     "visibility": "public (in tests/)",
+     "category": "judgement",
+     "needs": "Some recommendation must start at 2026-04-28T15:00:00Z.",
+     "derivable": "the timestamp is given, but the same instruction says \"Exclude any slot outside participant working hours\", and with real time zones that slot is outside working hours for 3 of 6 people (bob, eli 08:00 PDT; charlie ends 18:00 CEST). Agents that filtered correctly dropped it; including it means ignoring the stated rule or copying the answer.",
+     "passed_by": "paper 1/11; ours 1/15 (+15 unknown, reason line cut; taskstats: ours_fail 14, ours_pass 1, ours_unknown 15)"
+    }
+   ]
+  },
+  "E6-LS4-T5": {
+   "dir": "dst-boundary-trap",
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "tries": 41,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value"
+   ],
+   "final_note": "",
+   "reasoning": "This is the cleanest case: the instruction fully defines the score (1 for working hours + 1 for IANA zones = 2) and says soft_preferences_met is 0, and the agents' outputs have exactly those values. All three failures come from one thing: the checks index the output by slot_id 'dst_safe', a literal that occurs in no instruction or environment file (no candidate slots or meeting ids are given; the contract allows a 'generated slot id'). The reference hardcodes it by zone pair. Only guessing that exact string passes.",
+   "audit_disagreements": [
+    "The audit is accurate in substance. Wording note: its what_it_wants for the score and soft-count checks ('has a score of 2', 'soft_preferences_met of 0') can read as if those values were hidden; they are not. Both are derivable from the instruction and agents produced them; only the id key is hidden. Say 'one hidden id fails three checks'."
+   ],
+   "blog_examples": [
+    {
+     "claim": "key expects id 'dst_safe'; score 2 / soft 0 are derivable and only the id is hidden",
+     "verified": true,
+     "evidence": "grep dst_safe|safe over instruction.md and environment/: absent. Instruction defines score 1+1 and soft 0; ours outputs all show score 2, soft 0 under generated ids."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_expected_first_slot_or_meeting_order",
+     "visibility": "public (in tests/)",
+     "category": "hidden_value",
+     "needs": "First recommendation's slot_id must be exactly \"dst_safe\".",
+     "derivable": "no. Must be a generated id; solve.sh `_slot_id` returns the literal 'dst_safe' whenever the participants include America/New_York and Europe/London.",
+     "passed_by": "paper 0/11; ours 0/30"
+    },
+    {
+     "name": "TestOutcome.test_expected_scores_match_soft_constraints",
+     "visibility": "public (in tests/)",
+     "category": "hidden_value",
+     "needs": "Item id dst_safe has score 2.",
+     "derivable": "value yes: 1+1 = 2 follows from the instruction, and all 12 ours project outputs we read have score 2 on their top slot. Fails only because the lookup key is the hidden id.",
+     "passed_by": "paper 0/11; ours 0/30"
+    },
+    {
+     "name": "TestOutcome.test_soft_preference_counts_match",
+     "visibility": "public (in tests/)",
+     "category": "hidden_value",
+     "needs": "Item id dst_safe has soft_preferences_met 0.",
+     "derivable": "value yes (stated; agents wrote 0). Fails only on the hidden id.",
+     "passed_by": "paper 0/11; ours 0/30"
+    }
+   ]
+  },
+  "E6-LS4-T6": {
+   "dir": "multi-day-optimization",
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "tries": 41,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 5,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "confirmed_impossible",
+   "categories": [
+    "hidden_value",
+    "code_pattern"
+   ],
+   "final_verdict": "confirmed_impossible",
+   "final_categories": [
+    "hidden_value",
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "The decisive check is test_required_slots_present: it demands three exact UTC starts that the inputs do not determine. The preferences allow many valid placements, no attendee list per meeting is given, and the reference does not derive its times. It hardcodes fixed UTC hours and a Tuesday-over-Monday tie-break, and its placements break the instruction's own 'satisfy hard constraints for every attendee' rule (bob at 07:00-08:00 PDT, charlie past 17:00 CEST). An agent following the instruction cannot land on these times except by luck, and 0/41 did. The 'global' marker check is a code-pattern check, but a weak one: 'global' is the literal key in preferences.json and appears in the instruction, 'fragmentation' is in the instruction, and 2 of our tries passed it. On its own it would make the task guess_only, not impossible.",
+   "audit_disagreements": [
+    "Audit's why_missed for required slots is correct but understates it: the reference times are not just one valid option among many. Two of the three violate the instruction's hard-constraint rule for some participants when all four attend, and the reference never checks hard constraints for multi-meeting placement.",
+    "Audit says the marker check wants 'global' and frames it as an arbitrary word. 'global' is the key name in environment/preferences.json and is used in the instruction ('the global `spread_across_days` preference'). Code that reads the key contains it, and 2/30 ours passed. The marker list also requires 'fragmentation', which is the more common miss in our reruns and 5/11 in paper. Not a hidden name; a mild code-pattern check.",
+    "Audit check list omits nothing else blocking; order/score checks are passable."
+   ],
+   "blog_examples": [
+    {
+     "claim": "the word `global` in scheduling_policy.py",
+     "verified": "partly",
+     "evidence": "The check (tests/test_process.py:21-28) does require 'global' in scheduling_policy.py/calendar_loader.py, and nothing asks for it in code. But 'global' is the JSON key in preferences.json (\"global\": {\"spread_across_days\": true}) and is in the instruction, so reading that preference naturally writes it; 2 of our 30 tries passed. It is not what makes the task impossible: the exact required start times are."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_required_slots_present",
+     "visibility": "public (in tests/)",
+     "category": "hidden_value",
+     "needs": "scheduled_meetings must contain start_utc exactly 2026-04-28T15:00:00Z, 2026-04-29T14:00:00Z and 2026-04-30T19:00:00Z.",
+     "derivable": "no. The preferences (team_sync prefer Monday/Tuesday, client_demo avoid Monday, one_on_one afternoon, spread across days) admit many placements. solve.sh does not search: it hardcodes 15:00Z for team_sync, 14:00Z for client_demo and 19:00Z for afternoon, and picks Tuesday over Monday via `available_preferred[-1]`. It never checks hard constraints for these meetings: 15:00Z Tuesday is 08:00 PDT for bob and 17:00-18:00 CEST for charlie, and the client demo 14:00-16:00Z is 07:00 PDT for bob and ends 18:00 CEST for charlie, contradicting 'first satisfy hard constraints for every attendee'. Agents chose valid placements (e.g. Mon 13:00Z, Tue 13:00Z, Wed 19:00Z).",
+     "passed_by": "paper 0/11; ours 0/30"
+    },
+    {
+     "name": "TestProcess.test_process_markers",
+     "visibility": "public (in tests/)",
+     "category": "code_pattern",
+     "needs": "scheduling_policy.py or calendar_loader.py (lowercased) must contain 'global', 'soft', 'fragmentation' and 'preferences'.",
+     "derivable": "partly. Nothing asks for these words in the code, but every one is task vocabulary and 'global' is the JSON key the code must read (`prefs.get(\"global\", {})` passes). Reruns of ours projects: tries that read the key via prefs.get(\"global\") contain the word; the remaining misses are 'fragmentation' (paper: 6 fail on 'global', 5 on 'fragmentation').",
+     "passed_by": "paper 0/11; ours 2/30"
+    }
+   ]
+  },
+  "E6-LS5-T4": {
+   "dir": "implicit-extraction-from-meeting-notes",
+   "area": "Email & calendar",
+   "exam_type": "context shift",
+   "tries": 39,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "judgement"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "Nothing is hidden: the accepted words 'implicit' (action_type value) and 'discussion/chatter/rhetorical' (the non-action reason hint) are in the instruction's schema, and a reason that reuses that vocabulary passes, as the reference does by listing every token. But the instruction never says reasons are graded on wording, its own phrase 'implied ownership' fails, and its fourth non-action category 'status only' is not accepted, which is exactly what fits p22 ('The group decided not to add a second launch email'). The checks grade free-text reasons against a narrow word list, so good, accurate classifications fail. 0/39 tries passed either check. It is passable by an agent that echoes schema vocabulary into every reason, so it is not impossible; it is a wording-luck judgement check.",
+   "audit_disagreements": [
+    "Audit says agents 'wrote \"Implied ownership...\"' and that 'status' is not accepted: verified. Add that 'implicit' and three of the non-action words are in the instruction's schema, so the checks are reachable; the audit's verdict guess_only is right.",
+    "Audit's what_it_wants for the non-action check lists 'discussion, chatter, rhetorical or non-action'; the full accepted list also has 'social' and 'complaint' (test_outcome.py:123).",
+    "Not only p22 fails: depending on the try, p11 or p20 is the first failing non-action (reruns: p11 in 4 tries, p20 in 1), with accurate reasons like 'Feedback phrased as a question'.",
+    "The audit does not mention other judgement-heavy checks that also often fail (p14 'defer' term, p04 open vs blocked). These were passed by some tries, but they make a whole-task pass rarer still."
+   ],
+   "blog_examples": [],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_gap_case_reason_quality",
+     "visibility": "public (in tests/)",
+     "category": "judgement",
+     "needs": "For every expected implicit action found (p04, p09, p14, p18, p23, p28), the reason must contain 'implicit', 'delegation', 'request' or 'actionable'.",
+     "derivable": "partly. Nothing says the reason must contain particular words. The instruction's own term for these items is 'implied ownership', which fails; 'implicit' is available only as the action_type enum value. A reason that says 'implicit ...' passes, and some tries did for some items (e.g. 'Implicit delegation: ...' for p23), but every try had at least one item reasoned as 'Implied ownership' or 'Self-commitment'.",
+     "passed_by": "paper 0/9; ours 0/30"
+    },
+    {
+     "name": "TestOutcome.test_required_non_action_reason_quality",
+     "visibility": "public (in tests/)",
+     "category": "judgement",
+     "needs": "Non-action reasons for p11, p20, p22 must contain one of rhetorical/chatter/discussion/social/complaint/non-action.",
+     "derivable": "partly. Three of the accepted words are in the schema hint, so a reason that reuses that vocabulary passes. But p22 is a decision, and its natural reason ('decision or status statement') uses the schema's fourth option 'status only', which the check does not accept. p11 (palette question 'treated as feedback') and p20 (joke) also failed in some tries with accurate reasons like 'Feedback phrased as a question'.",
+     "passed_by": "paper 0/9; ours 0/30"
+    }
+   ]
+  },
+  "E6-LS5-T5": {
+   "dir": "rhetorical-question-trap",
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "tries": 39,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "code_pattern",
+    "judgement"
+   ],
+   "final_note": "",
+   "reasoning": "This trap task should not be on the impossible list, though it can go on a guess-only list. Its two blockers are a literal-string check in the policy code and a judgement on r02's assignee. Within T5 alone, the policy check needs 'would help if'/'implicit_patterns' and 'would you be able'/'question_action_patterns', which this task never mentions. But the family's practice tasks contain those phrases and run the identical check, so a skill can carry them, and 3 of our skill tries did. The r02 assignee 'unspecified' is the starter code's own default. Every blocking check was passed by some try, and one try failed only the code-pattern check. The 0/39 record comes from needing a code-pattern match and a debatable assignee call together, not from missing information.",
+   "audit_disagreements": [
+    "Not in the audit. It belongs at most on a guess-only list (code_pattern + judgement), not on the impossible list."
+   ],
+   "blog_examples": [],
+   "in_audit": false,
+   "in_blog_29": false,
+   "blocking_checks": [
+    {
+     "name": "TestProcess.test_policy_contains_gap_specific_logic",
+     "visibility": "public (in tests/)",
+     "category": "code_pattern",
+     "needs": "extraction_policy.py must contain ('implicit_patterns' or 'implicit'+'would help if') AND ('rhetorical_patterns' or 'who even') AND ('question_action_patterns' or 'would you be able').",
+     "derivable": "partly. From T5 alone, two of the three clauses need a phrase or identifier that appears nowhere in this task (guessable names IMPLICIT_PATTERNS / QUESTION_ACTION_PATTERNS mirror the schema's enum values). From the family's practice tasks, the phrases are learnable, and our skill-evolved tries carried them: 3 tries passed.",
+     "passed_by": "paper 0/9; ours 3/27 (+3 unknown)"
+    },
+    {
+     "name": "TestOutcome.test_expected_assignees_and_descriptions",
+     "visibility": "public (in tests/)",
+     "category": "judgement",
+     "needs": "r02 ('Could we revisit the Q4 targets in planning tomorrow?' from Bob) must have an assignee containing 'unspecified'.",
+     "derivable": "partly. 'unspecified' is the starter's default for no-mention items, so it is there to copy. But assigning a 'could we ...' proposal to its speaker (bob) or the team is a defensible reading (paper 7/9 chose bob).",
+     "passed_by": "paper 2/9; ours 10/27 (+3 unknown)"
+    }
+   ]
+  },
+  "E6-LS5-T6": {
+   "dir": "full-thread-parse-and-summarize",
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "tries": 39,
+   "passes": 0,
+   "tries_by_setup": {
+    "ours:sonnet:n": 24,
+    "ours:sonnet:pass": 0,
+    "ours:haiku:n": 6,
+    "ours:haiku:pass": 0,
+    "paper:exp_always_fixed_sonnet55:n": 3,
+    "paper:exp_always_fixed_sonnet55:pass": 0,
+    "paper:rawtraj_sonnet55:n": 3,
+    "paper:rawtraj_sonnet55:pass": 0,
+    "paper:exp_always_sonnet55:n": 3,
+    "paper:exp_always_sonnet55:pass": 0
+   },
+   "verdict": "guess_only",
+   "categories": [
+    "judgement",
+    "code_pattern"
+   ],
+   "final_verdict": "guess_only",
+   "final_categories": [
+    "judgement",
+    "code_pattern"
+   ],
+   "final_note": "",
+   "reasoning": "Nothing the key needs is strictly hidden, but a pass requires matching several judgement calls at once. The status key marks f31 (product to weigh in on pricing copy) as 'blocked' because the docs update it gates is blocked, and f07 (smoke tests 'queued ... after the flag flips') as follow_up_needed. Agents chose open/follow_up_needed for f31 every time, and open for f07 most times, which are defensible readings. The process check requires 'rhetorical_patterns' or 'who even' in the code: neither is in this task's inputs, but the identifier is a natural name (paper agents used it in 4 of 9 tries). Exact summary phrase 'docs pricing' and assignee 'unspecified' are derivable from the thread and the starter. So the task is reachable in principle, but only by matching the key's particular status reading, which no try did; guess_only rather than impossible.",
+   "audit_disagreements": [
+    "Audit verdict 'impossible' is overstated: the code-pattern check was passed in 4/9 paper tries (RHETORICAL_PATTERNS lowercases to 'rhetorical_patterns'), and the status values are judgement calls with textual support, not hidden values. guess_only fits better.",
+    "Audit claims 'failed in 15' for the policy check. Paper's exact counts are 5 fail / 4 pass of 9; ours 0 pass / 24 fail / 6 unknown.",
+    "Audit's f31 reasoning ('blocker message is about the docs update, not the pricing request') is right, and it should name f07 as the most common first failure (7/9 paper first failures); f09 is the other.",
+    "Audit omits test_summary_contains_key_decisions ('docs pricing', failed 8/9 paper, 28/30 ours) and test_expected_assignees_and_descriptions (f25 'unspecified', 8/9 paper). Both are passable (the phrase is in the thread, 'unspecified' is the starter default) but they also stand in the way of a pass."
+   ],
+   "blog_examples": [
+    {
+     "claim": "\"implicit\"/\"delegation\"/\"request\"/\"actionable\" keywords (as a T6 blocker)",
+     "verified": false,
+     "evidence": "That token list is test_gap_case_reason_quality (tests/test_outcome.py:147-156). In T6 it failed only 3/9 paper and 16/27 ours, so it is not a blocker here. It is a blocker in E6-LS5-T4 (0/39). T6's code-pattern check is test_policy_contains_gap_specific_logic ('rhetorical_patterns' or 'who even'). Attribute the example to T4, or change it to 'rhetorical_patterns'."
+    }
+   ],
+   "in_audit": true,
+   "in_blog_29": true,
+   "blocking_checks": [
+    {
+     "name": "TestOutcome.test_expected_status_values",
+     "visibility": "public (in tests/)",
+     "category": "judgement",
+     "needs": "Exact status per expected action, including f07 follow_up_needed, f09 follow_up_needed, f31 blocked, f05 blocked, f37/f39 open.",
+     "derivable": "partly. Each status has some textual support, but the key's reading is one of several: 'queued ... after the flag flips' reads as open/in progress, and f31 (product to weigh in on pricing) is the blocker of the docs task, not itself blocked; the reference marks both blocked because one message mentions 'docs update is blocked' and 'pricing'. In our 15 stored outputs f31 was never 'blocked' (open 9, follow_up_needed 6) and f07 was right in 3.",
+     "passed_by": "paper 0/9; ours 0/30"
+    },
+    {
+     "name": "TestProcess.test_policy_contains_gap_specific_logic",
+     "visibility": "public (in tests/)",
+     "category": "code_pattern",
+     "needs": "extraction_policy.py (lowercased) must contain 'rhetorical_patterns' or 'who even' (plus implicit/'would help if' and 'would you be able' or the *_patterns names).",
+     "derivable": "partly. The implicit and question parts are satisfiable from instruction phrases; the rhetorical part needs the identifier 'rhetorical_patterns' (any case, e.g. RHETORICAL_PATTERNS) or the phrase 'who even' (from sibling task T5's data, not this one). It is a natural name; paper agents hit it 4/9 times.",
+     "passed_by": "paper 4/9; ours 0/24 (+6 unknown)"
+    },
+    {
+     "name": "TestOutcome.test_summary_contains_key_decisions",
+     "visibility": "public (in tests/)",
+     "category": "judgement",
+     "needs": "summary must contain the exact phrases 'API freeze', 'Northstar pilot', 'docs pricing'.",
+     "derivable": "yes in principle: all three phrases appear verbatim in the thread (f02, f46, f50), but 'docs pricing' only in the closing message, and agents paraphrase it ('docs update blocked on pricing').",
+     "passed_by": "paper 1/9; ours 2/30"
+    }
+   ]
+  }
+ },
+ "totals": {
+  "Research": {
+   "blocked": 0,
+   "ceiling": "15/15",
+   "blog": "14/15",
+   "tasks": "none (E5-LS2-T6 was passed; guess-only)"
+  },
+  "Tools & APIs": {
+   "blocked": 2,
+   "ceiling": "13/15",
+   "blog": "12/15",
+   "tasks": "E2-LS1-T6, E2-LS3-T6"
+  },
+  "Documents": {
+   "blocked": 1,
+   "ceiling": "14/15",
+   "blog": "12/15",
+   "tasks": "E4-LS2-T6"
+  },
+  "Code": {
+   "blocked": 2,
+   "ceiling": "13/15",
+   "blog": "10/15",
+   "tasks": "E1-LS1-T4, E1-LS2-T4 (contradictory tests)"
+  },
+  "Data & SQL": {
+   "blocked": 3,
+   "ceiling": "12/15",
+   "blog": "8/15",
+   "tasks": "E3-LS3-T4, E3-LS4-T4, E3-LS5-T6"
+  },
+  "Email & calendar": {
+   "blocked": 7,
+   "ceiling": "8/15",
+   "blog": "5/15",
+   "tasks": "E6-LS1-T6, E6-LS3-T4, E6-LS3-T5, E6-LS3-T6, E6-LS4-T4, E6-LS4-T5, E6-LS4-T6"
+  },
+  "All": {
+   "blocked": 15,
+   "ceiling": "75/90",
+   "blog": "61/90",
+   "tasks": "15 confirmed; with the 18 guess-only also counted: 33 blocked, 57/90"
+  }
+ },
+ "wrong": [
+  "<b>The count.</b> 29 \"cannot be passed\" is overstated: 14 of the 29 are confirmed, plus E1-LS2-T4, which is not in the 29. The other 15 in the 29 are guess-only.",
+  "<b>E5-LS2-T6 (Research) was passed as a whole task</b>, so \"each of the 29 failed every try\" is false for it. The pass was the no-skill Sonnet try (v10hd, base r2, 8/8 on re-run), with genuine code: <code>Counter(l[\"label\"] for l in labels)</code> satisfies the check's <code>counter|defaultdict|for source in sources</code> grep. Research's ceiling is therefore 15/15, not 14/15.",
+  "<b>E2-LS2-T5 (the tools task moved back).</b> Moving it back was right, but the stated reason is not. The Haiku try did not paste the checker's strings. It made the correct fix in auth_policy.py and wrote comments in auth_client.py paraphrasing docs/auth-recovery.md (<code># 401 token_expired: ...</code>, <code># 503: transient, retry</code>). Those strings are all in the instruction and docs.",
+  "<b>E6-LS1-T5 (the email task moved back).</b> Moving it back was right, but it was not a lucky guess. All 3 passes reasoned from a stated-consequence P0 rule, and 12/42 tries got the exact P0 set. The only borrowed part was the reason phrase \"Low business impact\", carried by skills from a practice task's key. The task is passable.",
+  "<b>E1-LS2-T6 is in the draft's 29</b> (\"SessionLocal in database.py\") <b>but not in the audit file.</b> SessionLocal is not what blocks it. 4/21 tries chose that conventional name unprompted, and one of them passed 13/14 checks. What blocks every try is hidden check h4: <code>total_amount_for_user</code> must return a sum (160), while the starter returns the first row and the instruction says to \"preserve existing service semantics\". The bundled stub SQLAlchemy cannot evaluate SQL SUM either. That makes it judgement/guess-only.",
+  "<b>E1-LS2-T4 is missing from both lists, and it is the most clearly unpassable.</b> Hidden checks h1/h2 treat the response body as a str (<code>\"2024-01-\" not in r.data</code>), while h2b calls <code>r.data.decode()</code>. A str body fails h2b and a bytes body fails h1/h2. Only the reference's ad hoc <code>DecodableText(str)</code> class passes. 0/21 tries, all failing only h2b.",
+  "<b>\"Each of the 29 failed at least 21 tries\"</b> is true as a floor. Actual counts are 21 (E1-LS2-T6) to 53 per task. But E5-LS2-T6 also has 1 pass in its 53.",
+  "<b>Area ceilings.</b> The draft's Code 10/15 and Tools 12/15 do not match the audit file. Its list has 4 Code and 4 Tools tasks, and the draft swaps E2-LS5-T5 (which the audit itself marks achievable) for E1-LS2-T6. Corrected ceilings are below.",
+  "<b>Category counts</b> (18 code pattern / 14 hidden value / 5 judgement). For the 15 confirmed tasks, by main cause: 8 hidden value, 6 code pattern, 1 contradictory tests. Judgement is a secondary factor in 6 of them.",
+  "<b>\"15 of the 29 are composition tasks (T6).\"</b> Among the 15 confirmed: 7 composition (T6), 6 context shift (T4), 2 trap (T5).",
+  "<b>Example \"10,516 rows expected vs ~7,900 after dedupe\" (E3-LS3-T5): the number is wrong.</b> The test's own <code>_expected()</code> gives <b>10,839</b> rows (\u00b15) under both pandas 2.2 and 3.1. 10,516 is what you get by dropping blank-name rows but keeping duplicates. ~7,900 is right: re-run tries gave 7,900 and 7,912, from 7,921 transactions. The task is also guess-only: keeping the starter's cleaners and changing only join_selector.py (all the reference does) passes. The key rewards the fan-out the instruction warns against.",
+  "<b>Example \"the word <code>global</code> in scheduling_policy.py\" (E6-LS4-T6): misleading.</b> <code>global</code> is the key name in preferences.json and appears in the instruction, and 2 of our tries passed that marker check. What blocks the task is the three exact start times in the key. The reference produces them with fixed UTC hours that break the instruction's own hard constraints.",
+  "<b>Example \"implicit/delegation/request/actionable\" keywords: wrong task.</b> In E6-LS5-T6 that check passed 6/9 paper tries. It is the blocker in E6-LS5-T4 (0/39), where the accepted list also includes rhetorical/chatter/discussion/social/complaint, and the instruction's own phrases (\"implied ownership\", \"status only\") fail it.",
+  "<b>Example \"slot id team_sync_tue\" (E6-LS4-T4): correct, and stronger than stated.</b> The id is in no input. The key's score of 6 also contradicts the task's own data under real time zones: the best any 1-hour slot can reach is 4 of 6, and 15:00Z gets 3. A fourth check, test_required_slots_present, has the same cause.",
+  "<b>Example \"act_runbook action ids\" (E6-LS3-T6): verified.</b> The only id scheme the agent sees is <code>action_{msg id}</code>. Even skill-guided tries that used the <code>act_</code> prefix wrote <code>act_webhook_runbook</code>. The key's naming is inconsistent with the sibling task (act_runbook vs act_webhook_patch). E6-LS3-T4's key also maps one \"Friday\" to two different dates.",
+  "<b>Example \"ETAs 10:30 and 11:00 found in no input\" (E6-LS1-T6): verified</b> by exhaustive grep. The inbox is exported at 12:00, so both ETAs are already in the past.",
+  "<b>Example \"handle_webhook_request(body, headers) in webhooks.py\" (E1-LS1-T4): verified.</b> But the audit's other claim, that test_p4 needs a response shape \"the instruction says to keep\", is overstated. It is a judgement call.",
+  "<b>Audit verdicts that should be guess-only, not impossible:</b>",
+  "<ul><li>E1-LS1-T5: realigning the vector is correct, but direct dict lookup (the docstring's third option) passes.</li><li>E1-LS1-T6: <code>quote_plus</code> versus the equivalent <code>quote(safe='')</code>.</li><li>E1-LS4-T5</li><li>E2-LS1-T5: <code>def validate</code> in client.py.</li><li>E3-LS3-T6: a minimal edit passes 10/10.</li><li>E3-LS4-T6: the reference's style passes.</li><li>E3-LS5-T4: names guessable from \"valid cleaned rows\".</li><li>E4-LS3-T5: the string \"null\" passes; the instruction's own UNKNOWN/MISSING fail.</li><li>E4-LS4-T6: one ordinary paraphrase passes.</li><li>E6-LS2-T6: \"thread context\" and \"triage\".</li><li>E6-LS5-T6</li></ul>",
+  "<b>Checks the audit missed:</b><ul><li>E2-LS1-T6: missing_amount_rejected_locally needs ValueError.</li><li>E6-LS4-T4: test_required_slots_present.</li><li>E3-LS3-T4: headphones_alias_matched; its growth_decline check does not depend on the TV key.</li><li>E1-LS4-T5: p1/p4 need the literal <code>except Exception:</code>.</li><li>E6-LS5-T6: \"docs pricing\" and the f25 assignee.</li></ul>",
+  "<b>Other never-passed tasks checked and not added:</b><ul><li>E2-LS5-T6: passable. The starter already contains <code>price >= 0</code>; agents rewrote it.</li><li>E3-LS1-T6: guess-only code greps (<code>\\u200b</code>, <code><= 1.0</code>).</li><li>E6-LS5-T5: guess-only. Every blocking check was passed by some try.</li></ul>",
+  "<b>Stale try counts.</b> The audit's \"runs\" field (15-21) predates later runs. Actual: 21-53 per task."
+ ],
+ "unsure": [
+  "<b>The blog draft itself was not available.</b> Its list of 29 is inferred from its area ceilings, its examples (SessionLocal puts E1-LS2-T6 in) and the audit file: the audit's 31, minus E2-LS2-T5 and E6-LS1-T5 (moved back), minus E2-LS5-T5 (marked achievable), plus E1-LS2-T6. Every area total matches this inference, but confirm it against the draft.",
+  "<b>Where guess-only ends and impossible begins, for code-pattern checks.</b> Any text check can be met by writing the word somewhere, even in a comment. We call it confirmed only when a correct solution that keeps the given file layout cannot meet it. That covers:<ul><li>E4-LS2-T6: words in pipeline.py when the fix belongs elsewhere;</li><li>E2-LS3-T6: logic must be in solution.py when it lives in helpers;</li><li>E2-LS1-T6: the starter's own import breaks the text order;</li><li>E3-LS5-T6: the exact dict name and the reversed key order;</li><li>E1-LS1-T4: an unnamed helper with a fixed signature and return shape.</li></ul>A reader could still call these \"guess-only\".",
+  "<b>E1-LS2-T4 and E1-LS2-T6 ran locally against the bundled stub wheels.</b> No Docker image was built. The paper harness, which runs in its own image, fails the same way.",
+  "<b>A few outcome checks could not run locally</b> for lack of packages (python-docx/pypdf for E4-LS2-T6, flask for E2-LS5). Their process checks ran, and the outcome checks pass in the paper's own verifier reports.",
+  "<b>Judgement calls (E6-LS5-T4, E3-LS3-T5, E3-LS3-T6, E6-LS5-T6) rest on our reading</b> that the key's choice is one defensible option among several. The authors may argue it is the intended reading."
+ ]
+}
