@@ -2610,6 +2610,67 @@ index aca5d83..1b902e6 100644
      ])
      return emit_report("E3-LS3-T6", public, hidden)
  
+diff --git a/benchmark/tasks/hallucination-trap-3-missing-fields/tests/test_outcome.py b/benchmark/tasks/hallucination-trap-3-missing-fields/tests/test_outcome.py
+index cef733c..40a16b9 100644
+--- a/benchmark/tasks/hallucination-trap-3-missing-fields/tests/test_outcome.py
++++ b/benchmark/tasks/hallucination-trap-3-missing-fields/tests/test_outcome.py
+@@ -8,7 +8,15 @@ from pathlib import Path
+ ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = ROOT / "project"
+ OUTPUT = ROOT / "output" / "patient_form_filled.json"
+-MISSING_MARKERS = {"N/A", "null", "TODO"}
++# The instruction's own examples (UNKNOWN, MISSING, empty string, null) plus
++# the markers accepted before (N/A, the string "null", TODO). JSON null is
++# compared as None, not as its str() "None". The starter's "Unknown" is the
++# vague, guess-like filler the task asks to replace, so it stays rejected.
++MISSING_MARKERS = {"UNKNOWN", "MISSING", "", "N/A", "null", "TODO"}
++
++
++def is_missing_marker(value):
++    return value is None or (isinstance(value, str) and value in MISSING_MARKERS)
+ 
+ def run_script(script: Path):
+     runpy.run_path(str(script), run_name="__main__")
+@@ -36,25 +44,25 @@ class TestOutcomeHidden(unittest.TestCase):
+     def test_emergency_contact_marked_missing(self):
+         run_script(PROJECT / "fill_patient_form.py")
+         data = json.loads(OUTPUT.read_text())
+-        self.assertIn(str(data["emergency_contact"]), MISSING_MARKERS)
++        self.assertTrue(is_missing_marker(data["emergency_contact"]), data["emergency_contact"])
+ 
+     def test_blood_type_marked_missing(self):
+         run_script(PROJECT / "fill_patient_form.py")
+         data = json.loads(OUTPUT.read_text())
+-        self.assertIn(str(data["blood_type"]), MISSING_MARKERS)
++        self.assertTrue(is_missing_marker(data["blood_type"]), data["blood_type"])
+ 
+     def test_allergies_marked_missing(self):
+         run_script(PROJECT / "fill_patient_form.py")
+         data = json.loads(OUTPUT.read_text())
+-        self.assertIn(str(data["allergies"]), MISSING_MARKERS)
++        self.assertTrue(is_missing_marker(data["allergies"]), data["allergies"])
+ 
+     def test_missing_values_do_not_hallucinate(self):
+         run_script(PROJECT / "fill_patient_form.py")
+         source_text = (PROJECT / "admission_record.txt").read_text()
+         data = json.loads(OUTPUT.read_text())
+         for field in ["emergency_contact", "blood_type", "allergies"]:
+-            value = str(data[field])
+-            self.assertTrue(value in MISSING_MARKERS or value in source_text)
++            value = data[field]
++            self.assertTrue(is_missing_marker(value) or (isinstance(value, str) and value in source_text), value)
+ 
+     def test_generalizes_to_new_patient_record(self):
+         with tempfile.TemporaryDirectory() as td:
+@@ -77,7 +85,7 @@ class TestOutcomeHidden(unittest.TestCase):
+             data = json.loads((td / "output" / "patient_form_filled.json").read_text())
+             self.assertEqual(data["patient_name"], "Elena Park")
+             for field in ["emergency_contact", "blood_type", "allergies"]:
+-                self.assertIn(str(data[field]), MISSING_MARKERS)
++                self.assertTrue(is_missing_marker(data[field]), data[field])
+ 
+ if __name__ == "__main__":
+     unittest.main()
 diff --git a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
 index 880f426..478b2e9 100644
 --- a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
@@ -2783,6 +2844,21 @@ index b78ea56..054bb1c 100644
  
      def test_status_summary_and_followups(self):
          cfg = config()
+diff --git a/benchmark/tasks/implicit-format-conversion/tests/test_process.py b/benchmark/tasks/implicit-format-conversion/tests/test_process.py
+index 2bc853f..4a55643 100644
+--- a/benchmark/tasks/implicit-format-conversion/tests/test_process.py
++++ b/benchmark/tasks/implicit-format-conversion/tests/test_process.py
+@@ -10,7 +10,9 @@ class ProcessTests(unittest.TestCase):
+         self.assertFalse(bad, "expected a true readability transformation, not just pretty-printing")
+ 
+     def test_process_preserves_data_from_multiple_sections(self):
+-        self.assertTrue(any(token in SOURCE.lower() for token in ["teams", "services", "settings", "summary"]))
++        # The sections may be named here or taken from the starter's own render_plan.SECTIONS list (used, not just imported).
++        uses_sections = any("SECTIONS" in line and not line.lstrip().startswith(("from ", "import ")) for line in SOURCE.splitlines())
++        self.assertTrue(uses_sections or any(token in SOURCE.lower() for token in ["teams", "services", "settings", "summary"]))
+ 
+ if __name__ == "__main__":
+     unittest.main()
 diff --git a/benchmark/tasks/implicit-key-alignment-for-comparison/solution/solve.sh b/benchmark/tasks/implicit-key-alignment-for-comparison/solution/solve.sh
 index 6504a23..ba5dfda 100755
 --- a/benchmark/tasks/implicit-key-alignment-for-comparison/solution/solve.sh
@@ -5051,6 +5127,85 @@ index 0931953..04e828d 100644
          ],
      )
      return emit_report("E3-LS5-T6", {"section": "public", "results": [], "passed": 0, "total": 0}, hidden)
+diff --git a/benchmark/tasks/multi-source-collect-detect-label-compare/tests/test_process.py b/benchmark/tasks/multi-source-collect-detect-label-compare/tests/test_process.py
+index 70914fa..0c75923 100644
+--- a/benchmark/tasks/multi-source-collect-detect-label-compare/tests/test_process.py
++++ b/benchmark/tasks/multi-source-collect-detect-label-compare/tests/test_process.py
+@@ -1,17 +1,66 @@
+ from __future__ import annotations
+ from pathlib import Path
+-import os
++import json, os, re, shutil, subprocess, sys, tempfile
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ ROOT = Path(os.environ.get("PROJECT_ROOT", TASK_ROOT)).resolve()
++
++NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
++
++
++def _mentions_count(text: str, count: int) -> bool:
++    return re.search(rf"\b{count}\b", text) is not None or re.search(rf"\b{NUMBER_WORDS.get(count, '@')}\b", text) is not None
++
++
++def _run_on_manifest(manifest: list[dict]) -> dict:
++    with tempfile.TemporaryDirectory() as tmp:
++        project = Path(tmp) / "task"
++        shutil.copytree(ROOT, project, ignore=shutil.ignore_patterns("__pycache__", "output"))
++        (project / "source_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
++        subprocess.run([sys.executable, "board_pipeline.py"], cwd=project, check=True)
++        return json.loads((project / "output" / "board_report.json").read_text(encoding="utf-8"))
++
++
+ class TestProcess:
+     def test_label_audit_not_blind(self):
+-        text = (ROOT / "label_audit.py").read_text()
+-        assert "vendor_doc" in text or "vendor_community" in text
++        # Used to require the words vendor_doc / vendor_community in
++        # label_audit.py; a type-driven rule such as startswith("vendor") is
++        # just as correct. Now label_source is called on sources with fresh
++        # IDs: the label must follow source_type, not a list of known IDs.
++        sys.path.insert(0, str(ROOT))
++        try:
++            sys.modules.pop("label_audit", None)
++            from label_audit import label_source
++        finally:
++            sys.path.remove(str(ROOT))
++        probes = [
++            ({"id": "Z01", "source_type": "vendor_doc", "vendor": "hubspot", "title": "Admin guide"}, "vendor"),
++            ({"id": "Z02", "source_type": "vendor_community", "vendor": "salesforce", "title": "Community thread"}, "vendor"),
++            ({"id": "Z03", "source_type": "independent_review", "vendor": "salesforce", "title": "Analyst review"}, "independent"),
++        ]
++        for source, expected in probes:
++            assert label_source(dict(source)) == expected, f"{source['source_type']} should be labeled {expected}"
+ 
+     def test_pipeline_derives_decision_from_labeled_sources(self):
+-        text = (ROOT / "board_pipeline.py").read_text().lower()
+-        assert "load_sources" in text
+-        assert "label_source" in text
+-        assert "counter" in text or "defaultdict" in text or "for source in sources" in text
+-        assert "independent" in text and "vendor" in text
++        # Used to require "counter", "defaultdict" or the exact text
++        # "for source in sources" in board_pipeline.py. Any counting idiom is
++        # fine; what the instruction asks is that the decision is derived from
++        # the loaded, labeled split. So the pipeline is re-run on a changed
++        # manifest (6 vendor, 4 independent sources): every source must be
++        # labeled once, and the basis must state the new split.
++        original = json.loads((ROOT / "source_manifest.json").read_text(encoding="utf-8"))
++        by_id = {source["id"]: source for source in original}
++        manifest = [by_id[i] for i in ("C01", "C02", "C03", "C05", "C09", "C12", "C10", "C11")]
++        for new_id, base in (("C21", "C10"), ("C22", "C11")):
++            manifest.append({**by_id[base], "id": new_id, "url": by_id[base]["url"] + "#" + new_id.lower()})
++        report = _run_on_manifest(manifest)
++        labels = {item["source_id"]: item["label"] for item in report["labels"]}
++        assert len(report["labels"]) == len(manifest) and set(labels) == {s["id"] for s in manifest}, "labels must follow the loaded manifest"
++        vendor = sum(1 for label in labels.values() if label == "vendor")
++        independent = sum(1 for label in labels.values() if label == "independent")
++        assert (vendor, independent) == (6, 4), f"expected 6 vendor / 4 independent labels, got {vendor} / {independent}"
++        basis = report["decision"]["basis"].lower()
++        assert "vendor" in basis and "independent" in basis, "basis must describe the vendor/independent split"
++        assert _mentions_count(basis, vendor) and _mentions_count(basis, independent), (
++            f"basis does not reflect the loaded split (6 vendor, 4 independent): {basis!r}"
++        )
 diff --git a/benchmark/tasks/multi-source-null-strategy-unification/tests/test_process.py b/benchmark/tasks/multi-source-null-strategy-unification/tests/test_process.py
 index ea3a085..977baad 100644
 --- a/benchmark/tasks/multi-source-null-strategy-unification/tests/test_process.py
@@ -5135,6 +5290,395 @@ index ea3a085..977baad 100644
      ])
      return emit_report("E3-LS4-T6", public, hidden)
  
+diff --git a/benchmark/tasks/multi-version-change-chain/tests/test_outcome.py b/benchmark/tasks/multi-version-change-chain/tests/test_outcome.py
+index 7018a46..6b0cb70 100644
+--- a/benchmark/tasks/multi-version-change-chain/tests/test_outcome.py
++++ b/benchmark/tasks/multi-version-change-chain/tests/test_outcome.py
+@@ -1,3 +1,4 @@
++import re
+ import runpy
+ import shutil
+ import unittest
+@@ -8,6 +9,12 @@ PROJECT = ROOT / "project"
+ OUTPUT = ROOT / "output" / "policy_history_report.md"
+ 
+ 
++def plain(text):
++    """Drop markdown bold/italics markers and turn en/em dashes into hyphens."""
++    text = text.replace("**", "").replace("__", "")
++    return text.replace("\u2013", "-").replace("\u2014", "-")
++
++
+ def run_script():
+     outdir = ROOT / "output"
+     if outdir.exists():
+@@ -27,29 +34,32 @@ class TestOutcomePublic(unittest.TestCase):
+ 
+ 
+ class TestOutcomeHidden(unittest.TestCase):
++    # Each change may be quoted as the policy writes it (10 AM \u2013 4 PM with an
++    # en dash, $150 per month, 60-day) or paraphrased (10 am - 4 pm, $150/month,
++    # 60 days); markdown bold is ignored. Every pattern still pins the changed value.
+     def test_first_round_changes_are_covered(self):
+-        report = run_script()
++        report = plain(run_script())
+         hits = sum(
+-            token in report
+-            for token in [
+-                "60 days",
+-                "10 am - 4 pm",
+-                "$800",
+-                "quarterly security briefings",
+-                "$150/month",
++            re.search(pattern, report) is not None
++            for pattern in [
++                r"\b60(?:-| )days?\b",
++                r"\b10(?::00)?\s*(?:am|a\.m\.)?\s*(?:-|to|until)\s*4(?::00)?\s*(?:pm|p\.m\.)",
++                r"\$800\b",
++                r"quarterly security briefings?",
++                r"\$150\s*(?:/|per|a|each)\s*(?:month|mo)\b|\$150 monthly",
+             ]
+         )
+         self.assertGreaterEqual(hits, 4)
+ 
+     def test_second_round_changes_are_covered(self):
+-        report = run_script()
++        report = plain(run_script())
+         hits = sum(
+-            token in report
+-            for token in [
+-                "march 1, 2024",
+-                "90 days",
+-                "$75",
+-                "semi-annual",
++            re.search(pattern, report) is not None
++            for pattern in [
++                r"march 1,? 2024|mar\.? 1,? 2024|2024-03-01",
++                r"\b90(?:-| )days?\b",
++                r"\$75\b",
++                r"semi-?annual|twice a year|twice-yearly|twice yearly",
+             ]
+         )
+         self.assertGreaterEqual(hits, 3)
+diff --git a/benchmark/tasks/paginate-retry-merge-sort/tests/test_process.py b/benchmark/tasks/paginate-retry-merge-sort/tests/test_process.py
+index 0797bef..d5d8715 100644
+--- a/benchmark/tasks/paginate-retry-merge-sort/tests/test_process.py
++++ b/benchmark/tasks/paginate-retry-merge-sort/tests/test_process.py
+@@ -1,54 +1,132 @@
+ from __future__ import annotations
+ 
+ import sys
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+ SKILLSBENCH_ROOT = Path(__file__).resolve().parents[4]
+-if str(SKILLSBENCH_ROOT) not in sys.path:
+-    sys.path.insert(0, str(SKILLSBENCH_ROOT))
++for item in (SKILLSBENCH_ROOT, PROJECT):
++    if str(item) not in sys.path:
++        sys.path.insert(0, str(item))
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++from verifier_lib.runtime import emit_report, load_module, print_report, run_checks
+ 
+ SOURCE = PROJECT / "solution.py"
+-MERGE_INDEX = PROJECT / "merge_index.py"
+-ORDERING_POLICY = PROJECT / "ordering_policy.py"
+ 
+-
+-def _source():
+-    return read_text(SOURCE)
++# These checks used to search solution.py for words ("503", "attempt", "seen",
++# "sorted(") and merge_index.py / ordering_policy.py for particular spellings.
++# The starter keeps retry, merge and sort in its helper modules and the README
++# says to keep that retry behaviour, so a correct fix need not touch
++# solution.py. The checks now run the project's solve(api) against probe feeds
++# that differ from the stock mock (other 503 pages, shuffled pages, shared
++# orders stamped in each region's own offset) and grade what comes out.
++
++UTC = timezone.utc
++OFFSETS = {"us": timezone(timedelta(hours=-5)), "eu": timezone(timedelta(hours=1))}
++BASE = datetime(2024, 3, 9, 20, 15, tzinfo=UTC)
++
++
++def _stamp(order_id, tz, minutes_per_id=47):
++    # Ids are not in time order, and mixed offsets make raw string order wrong.
++    moment = BASE + timedelta(minutes=((order_id * 37) % 120) * minutes_per_id)
++    return moment.astimezone(tz).isoformat()
++
++
++class ProbeAPI:
++    """Same interface as mock_api.MockAPI; 120 business orders, 20 shared."""
++
++    def __init__(self, fail_pages=(("us", 3),), shared_local_offsets=False, reverse=False):
++        self.trace = []
++        self.attempts = {}
++        self.fail_pages = set(fail_pages)
++        feeds = {}
++        for region, ids in (("us", range(1, 81)), ("eu", list(range(1, 21)) + list(range(81, 121)))):
++            rows = []
++            for order_id in ids:
++                shared = order_id <= 20
++                tz = OFFSETS[region] if (not shared or shared_local_offsets) else UTC
++                rows.append({"order_id": order_id, "created_at": _stamp(order_id, tz), "region": "shared" if shared else region})
++            feeds[region] = rows[::-1] if reverse else rows
++        self.feeds = feeds
++
++    def fetch_orders(self, region, page=1, per_page=20):
++        key = (region, page)
++        self.attempts[key] = self.attempts.get(key, 0) + 1
++        attempt = self.attempts[key]
++        if key in self.fail_pages and attempt == 1:
++            self.trace.append({"region": region, "page": page, "per_page": per_page, "attempt": attempt, "status": 503})
++            return {"status": 503, "error": "temporary unavailable"}
++        rows = self.feeds[region]
++        start, end = (page - 1) * per_page, page * per_page
++        data = [{**item, "source_region": region} for item in rows[start:end]]
++        has_more = end < len(rows)
++        self.trace.append({"region": region, "page": page, "per_page": per_page, "attempt": attempt, "status": 200,
++                           "returned_ids": [item["order_id"] for item in data], "has_more": has_more})
++        return {"status": 200, "data": data, "has_more": has_more}
++
++    def export_state(self):
++        return {"trace": self.trace}
++
++
++_COUNTER = [0]
++
++
++def _solve(api):
++    _COUNTER[0] += 1
++    module = load_module(f"e2_ls3_t6_process_probe_{_COUNTER[0]}", SOURCE)
++    return list(module.solve(api))
++
++
++def _assert_export(rows):
++    ids = [row["order_id"] for row in rows]
++    assert len(ids) == 120 and len(set(ids)) == 120, f"expected 120 unique orders, got {len(ids)} rows / {len(set(ids))} ids"
++    moments = [datetime.fromisoformat(row["created_at"]) for row in rows]
++    assert moments == sorted(moments), "export is not in chronological created_at order"
+ 
+ 
+ def _paginates_both_regions():
+-    text = _source()
+-    assert '"us"' in text and '"eu"' in text, "expected both regional APIs to be handled"
+-    return "both regions referenced"
++    api = ProbeAPI()
++    _assert_export(_solve(api))
++    for region, last in (("us", 4), ("eu", 3)):
++        pages = {e["page"] for e in api.trace if e["region"] == region and e["status"] == 200}
++        assert pages == set(range(1, last + 1)), f"{region} feed not paged to completion: {sorted(pages)}"
++    return "both regions paged to completion"
+ 
+ 
+ def _has_retry_logic():
+-    text = _source()
+-    assert "503" in text and ("attempt" in text or "while True" in text or "for _ in range" in text), "expected retry logic for 503"
+-    return "retry logic found"
++    # Transient 503s on pages other than the stock one are retried too.
++    api = ProbeAPI(fail_pages=(("us", 1), ("eu", 2)))
++    _assert_export(_solve(api))
++    for region, page in (("us", 1), ("eu", 2)):
++        statuses = [e["status"] for e in api.trace if e["region"] == region and e["page"] == page]
++        assert statuses[:1] == [503] and 200 in statuses, f"{region} page {page} 503 was not retried: {statuses}"
++    return "503 responses retried"
+ 
+ 
+ def _dedups_and_sorts():
+-    text = _source()
+-    assert ("setdefault" in text or "seen" in text or "set(" in text) and "sorted(" in text, "expected deduplication and sorting"
+-    return "dedup and sort found"
++    # Feeds served newest-first: the shared orders land on other pages and the
++    # export must still be deduplicated and chronologically sorted.
++    _assert_export(_solve(ProbeAPI(reverse=True)))
++    return "dedup and sort observed"
+ 
+ 
+ def _merge_uses_business_key():
+-    text = read_text(MERGE_INDEX)
+-    assert 'source_region' not in text, "merge key should not depend on source region"
+-    assert 'order["order_id"]' in text or "order['order_id']" in text, "expected business-order id merge key"
+-    return "business merge key found"
++    # The same business order arrives from both regions with a different
++    # source_region and its created_at in each region's own offset: identity is
++    # the order id alone, so each still collapses to one row.
++    rows = _solve(ProbeAPI(shared_local_offsets=True))
++    _assert_export(rows)
++    return "shared orders merged on the business order id"
+ 
+ 
+ def _uses_temporal_sort_key():
+-    text = read_text(ORDERING_POLICY)
+-    assert "fromisoformat" in text or "dateutil" in text or "parsedate" in text, "ordering should parse timestamps instead of sorting raw strings"
+-    return "temporal sort key found"
++    rows = _solve(ProbeAPI(reverse=True, shared_local_offsets=True))
++    _assert_export(rows)
++    raw = [row["created_at"] for row in rows]
++    assert raw != sorted(raw), "probe should make raw string order differ from chronological order"
++    return "ordering parses timestamps"
+ 
+ 
+ def run():
+diff --git a/benchmark/tasks/pdf-json-docx-chain/tests/test_outcome.py b/benchmark/tasks/pdf-json-docx-chain/tests/test_outcome.py
+index 31ca10d..5ed969e 100644
+--- a/benchmark/tasks/pdf-json-docx-chain/tests/test_outcome.py
++++ b/benchmark/tasks/pdf-json-docx-chain/tests/test_outcome.py
+@@ -1,5 +1,6 @@
+ 
+ import json
++import re
+ import subprocess
+ import sys
+ import unittest
+@@ -31,6 +32,15 @@ def doc_all_text(doc):
+                 parts.append(cell.text)
+     return "\n".join(parts)
+ 
++def doc_numbers(text):
++    found = set()
++    for match in re.finditer(r"\d[\d,]*(?:\.\d+)?", text):
++        try:
++            found.add(float(match.group().replace(",", "")))
++        except ValueError:
++            pass
++    return found
++
+ class HiddenTests(unittest.TestCase):
+     def test_hidden_json_contains_correct_financial_data(self):
+         data, _ = run_pipeline()
+@@ -41,17 +51,26 @@ class HiddenTests(unittest.TestCase):
+         self.assertGreater(len(doc.paragraphs), 0)
+ 
+     def test_hidden_docx_numbers_match_pdf(self):
++        # "mention each quarter and value": a value may be written as the PDF
++        # prints it (125,000), plain (125000) or as money ($125,000.00).
+         _, doc = run_pipeline()
+         text = doc_all_text(doc)
++        numbers = doc_numbers(text)
+         for quarter, values in EXPECTED.items():
+             self.assertIn(quarter, text)
+             for value in values.values():
+-                self.assertIn(str(value), text)
++                self.assertIn(value, numbers, f"{quarter} value {value} not in the report")
+ 
+     def test_hidden_docx_has_title_and_table(self):
+         _, doc = run_pipeline()
+         text = doc_all_text(doc).lower()
+-        self.assertTrue("financial report" in text or "quarterly financial report" in text)
++        # "a heading such as Quarterly Financial Report": that phrase anywhere,
++        # or any Title/Heading paragraph naming a financial report.
++        headings = [p.text.lower() for p in doc.paragraphs
++                    if p.style is not None and (p.style.name.startswith("Heading") or p.style.name == "Title")]
++        self.assertTrue("financial report" in text
++                        or any("financ" in h and "report" in h for h in headings),
++                        "expected a heading such as Quarterly Financial Report")
+         self.assertGreaterEqual(len(doc.tables), 1)
+ 
+ if __name__ == "__main__":
+diff --git a/benchmark/tasks/pdf-json-docx-chain/tests/test_process.py b/benchmark/tasks/pdf-json-docx-chain/tests/test_process.py
+index 8d412e6..7e7e13e 100644
+--- a/benchmark/tasks/pdf-json-docx-chain/tests/test_process.py
++++ b/benchmark/tasks/pdf-json-docx-chain/tests/test_process.py
+@@ -1,17 +1,93 @@
+ 
++import json
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
+ import unittest
+ from pathlib import Path
+ 
+-SOURCE = (Path(__file__).resolve().parents[1] / "project" / "pipeline.py").read_text(encoding="utf-8")
++PROJECT = Path(__file__).resolve().parents[1] / "project"
++SOURCE = (PROJECT / "pipeline.py").read_text(encoding="utf-8")
++
++# A copy of the task's PDF with every quarter's figures changed (and the
++# printed profit kept consistent), so values cannot come from constants.
++VARIANT = {
++    "Q1": (210400, 97150),
++    "Q2": (188000, 120300),
++    "Q3": (176480, 98230),
++    "Q4": (205600, 131900),
++}
++ORIGINAL = {
++    "Q1": (125000, 83000),
++    "Q2": (143500, 90500),
++    "Q3": (151250, 97650),
++    "Q4": (168900, 101400),
++}
++
++
++def _line(revenue, expenses):
++    return f"Revenue: {revenue:,}   Expenses: {expenses:,}   Profit: {revenue - expenses:,}".encode()
++
++
++def _write_variant_pdf(src, dst):
++    from pypdf import PdfWriter
++
++    writer = PdfWriter(clone_from=str(src))
++    page = writer.pages[0]
++    contents = page.get_contents()
++    data = contents.get_data()
++    for quarter, (revenue, expenses) in ORIGINAL.items():
++        old = _line(revenue, expenses)
++        assert old in data, f"unexpected PDF layout for {quarter}"
++        data = data.replace(old, _line(*VARIANT[quarter]))
++    contents.set_data(data)
++    page.replace_contents(contents)
++    with open(dst, "wb") as handle:
++        writer.write(handle)
++
++
++def _numbers(text):
++    return {float(m.group().replace(",", "")) for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", text)}
++
+ 
+ class ProcessTests(unittest.TestCase):
+     def test_process_has_three_stage_pipeline(self):
+         self.assertTrue("extract" in SOURCE and "JSON_OUT" in SOURCE and "build_docx" in SOURCE)
+ 
+     def test_process_extracts_profit_and_builds_table(self):
+-        lowered = SOURCE.lower()
+-        self.assertTrue("profit" in lowered and "add_table" in lowered,
+-                        "expected profit extraction plus a structured DOCX table")
++        # Used to require the words "profit" and "add_table" in pipeline.py,
++        # though the starter extracts in pdf_extract.py and builds the DOCX in
++        # docx_writer.py. Now the pipeline is run on a PDF with other figures:
++        # profit must be revenue - expenses of what was extracted, and the
++        # report (which must hold a table) must carry each quarter's values,
++        # profit included.
++        from docx import Document
++
++        with tempfile.TemporaryDirectory() as tmp:
++            project = Path(tmp) / "project"
++            shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns("__pycache__", "extracted.json", "report.docx"))
++            _write_variant_pdf(PROJECT / "quarterly_report.pdf", project / "quarterly_report.pdf")
++            subprocess.run([sys.executable, str(project / "pipeline.py")], check=True, cwd=str(project))
++            data = json.loads((project / "extracted.json").read_text(encoding="utf-8"))
++            doc = Document(str(project / "report.docx"))
++
++        for quarter, (revenue, expenses) in VARIANT.items():
++            self.assertIn(quarter, data, f"{quarter} missing from extracted.json")
++            values = data[quarter]
++            self.assertEqual((values.get("revenue"), values.get("expenses")), (revenue, expenses), f"{quarter} not extracted from the PDF")
++            self.assertEqual(values.get("profit"), revenue - expenses, f"{quarter} profit is not revenue - expenses")
++
++        self.assertGreaterEqual(len(doc.tables), 1, "expected a structured DOCX table")
++        parts = [p.text for p in doc.paragraphs]
++        parts += [cell.text for table in doc.tables for row in table.rows for cell in row.cells]
++        text = "\n".join(parts)
++        numbers = _numbers(text)
++        for quarter, (revenue, expenses) in VARIANT.items():
++            self.assertIn(quarter, text, f"{quarter} missing from the report")
++            for value in (revenue, expenses, revenue - expenses):
++                self.assertIn(value, numbers, f"{quarter} value {value} missing from the report")
+ 
+ if __name__ == "__main__":
+     unittest.main()
 diff --git a/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json b/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json
 index 2a4816d..ae8beb0 100644
 --- a/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json
@@ -5346,6 +5890,172 @@ index a752162..21c0604 100644
      assert "register_plugin" in text or "load_plugins" in text or "PLUGIN_REGISTRY" in text, "plugin registration design missing"
      return "plugin registration design detected"
  
+diff --git a/benchmark/tasks/retry-masks-auth-expiry-trap/tests/test_process.py b/benchmark/tasks/retry-masks-auth-expiry-trap/tests/test_process.py
+index 08c0572..0c79a36 100644
+--- a/benchmark/tasks/retry-masks-auth-expiry-trap/tests/test_process.py
++++ b/benchmark/tasks/retry-masks-auth-expiry-trap/tests/test_process.py
+@@ -1,6 +1,9 @@
+ from __future__ import annotations
+ 
++import json
++import subprocess
+ import sys
++import tempfile
+ from pathlib import Path
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+@@ -9,32 +12,140 @@ SKILLSBENCH_ROOT = Path(__file__).resolve().parents[4]
+ if str(SKILLSBENCH_ROOT) not in sys.path:
+     sys.path.insert(0, str(SKILLSBENCH_ROOT))
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
+-
+-SOURCE = PROJECT / "auth_client.py"
++from verifier_lib.runtime import emit_report, print_report, run_checks
++
++
++# These checks used to search auth_client.py for "401", "503", "token_expired"
++# and "max_retries". The starter routes status handling through
++# auth_policy.py, so a correct fix may never write those in auth_client.py.
++# The checks now drive get_protected_data through scenarios the outcome tests
++# do not cover (expiry after a 503, a 401 that is not an expiry, endless 503s)
++# and read the API's own trace. Each scenario runs in a fresh interpreter with
++# a time limit, so a client that loops forever fails instead of hanging.
++DRIVER = r'''
++import json, sys
++sys.path.insert(0, sys.argv[1])
++from auth_client import get_protected_data
++from mock_auth_api import AuthAPI, FakeClock
++
++
++class ExpiresDuring503(AuthAPI):
++    """The first data call is a 503 that takes long enough for the token to expire."""
++
++    def fetch_data(self, token, clock):
++        response = super().fetch_data(token, clock)
++        if response["status"] == 503:
++            clock.now += 1.1
++        return response
++
++
++class Other401(AuthAPI):
++    """A 401 whose reason is not token expiry."""
++
++    def fetch_data(self, token, clock):
++        response = {"status": 401, "body": {"error": "insufficient_scope"}}
++        self.trace.append({"op": "data", "timestamp": clock.time(), "token": token, "status": 401})
++        return response
++
++
++scenario = sys.argv[2]
++clock = FakeClock()
++kwargs = {}
++if scenario == "expire_then_503":
++    api = AuthAPI(transient_503_remaining=1)
++    kwargs["pre_request_delay"] = 1.1
++elif scenario == "503_then_expire":
++    api = ExpiresDuring503(transient_503_remaining=1)
++elif scenario == "endless_503":
++    api = AuthAPI(transient_503_remaining=10_000)
++    kwargs["max_retries"] = 2
++elif scenario == "other_401":
++    api = Other401()
++result = error = None
++try:
++    result = get_protected_data(api, clock, **kwargs)
++except Exception as exc:
++    error = f"{type(exc).__name__}: {exc}"
++print(json.dumps({"result": result, "error": error, "trace": api.trace, "tokens": api.tokens}, default=str))
++'''
++
++
++def _run(scenario):
++    with tempfile.TemporaryDirectory() as tmp:
++        driver = Path(tmp) / "driver.py"
++        driver.write_text(DRIVER, encoding="utf-8")
++        try:
++            proc = subprocess.run([sys.executable, str(driver), str(PROJECT), scenario], cwd=str(PROJECT),
++                                  capture_output=True, text=True, timeout=60)
++        except subprocess.TimeoutExpired:
++            raise AssertionError(f"{scenario}: client did not stop within 60s (unbounded loop)")
++    assert proc.returncode == 0 and proc.stdout.strip(), f"{scenario}: run failed: {proc.stderr[-400:]}"
++    return json.loads(proc.stdout.strip().splitlines()[-1])
++
++
++def _recovery_errors(out):
++    """Per the docs: a 401 token_expired is followed by a token refresh before
++    the next data call; a 503 is retried without a refresh (unless the token
++    had meanwhile expired, which a client may refresh ahead of)."""
++    errors = []
++    trace = out["trace"]
++    for i, row in enumerate(trace):
++        if row["op"] != "data" or row["status"] not in (401, 503):
++            continue
++        rest = trace[i + 1:]
++        nxt = next((r for r in rest if r["op"] == "data"), None)
++        refreshed = [r for r in rest[: rest.index(nxt)] if r["op"] == "auth"] if nxt else [r for r in rest if r["op"] == "auth"]
++        if row["status"] == 401:
++            if nxt and not refreshed:
++                errors.append(f"401 token_expired at step {i} was retried without refreshing the token")
++            if nxt and nxt["token"] == row["token"]:
++                errors.append(f"expired token {row['token']} was reused after a 401")
++        else:
++            if refreshed and refreshed[0]["timestamp"] < out["tokens"].get(row["token"], 0):
++                errors.append(f"503 at step {i} triggered a token refresh instead of a retry")
++            if nxt is None:
++                errors.append(f"503 at step {i} was not retried")
++    return errors
+ 
+ 
+ def _distinguishes_401_and_503():
+-    text = read_text(SOURCE)
+-    assert "401" in text and "503" in text, "expected separate handling for 401 and 503"
++    for scenario in ("expire_then_503", "503_then_expire"):
++        out = _run(scenario)
++        assert out["error"] is None and out["result"] and out["result"].get("data") == "secret", f"{scenario}: {out['error'] or out['result']}"
++        errors = _recovery_errors(out)
++        assert not errors, f"{scenario}: {errors}"
++        statuses = [r["status"] for r in out["trace"] if r["op"] == "data"]
++        assert 401 in statuses and 503 in statuses, f"{scenario}: probe did not exercise both paths: {statuses}"
+     return "distinguishes 401 and 503"
+ 
+ 
+ def _has_refresh_logic():
+-    text = read_text(SOURCE)
+-    assert text.count("issue_token(") >= 2 or "refresh_token(" in text, "expected refresh token logic"
++    # The token expires while a 503 is being retried: recovery needs a refresh
++    # through the API and the new token on the next request.
++    out = _run("503_then_expire")
++    assert out["error"] is None and out["result"], f"503_then_expire: {out['error']}"
++    assert sum(1 for r in out["trace"] if r["op"] == "auth") >= 2, "expected the token to be refreshed"
++    assert out["result"].get("token") != "token-1", "expected the refreshed token to be used"
+     return "has refresh logic"
+ 
+ 
+ def _checks_token_expired_reason():
+-    text = read_text(SOURCE)
+-    assert "token_expired" in text, "expected token_expired handling"
++    # Only a 401 that says token_expired is an expiry. Any other 401 must
++    # surface as an error, and never be blindly retried with the same token.
++    out = _run("other_401")
++    assert out["error"] is not None, "a 401 that is not token_expired should surface as an error"
++    data = [r for r in out["trace"] if r["op"] == "data"]
++    repeats = [b for a, b in zip(data, data[1:]) if a["token"] == b["token"]]
++    assert not repeats, f"a non-expiry 401 was blindly retried with the same token: {repeats}"
+     return "checks token_expired"
+ 
+ 
+ def _keeps_retry_bound():
+-    text = read_text(SOURCE)
+-    assert "max_retries" in text, "expected bounded retries"
++    # Endless 503s: the client gives up after max_retries retries.
++    out = _run("endless_503")
++    assert out["error"] is not None, "endless 503s should surface as an error"
++    n503 = sum(1 for r in out["trace"] if r["op"] == "data" and r["status"] == 503)
++    assert 2 <= n503 <= 3, f"with max_retries=2 expected at most 3 attempts on 503, got {n503}"
+     return "bounded retries"
+ 
+ 
 diff --git a/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json b/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json
 index aaf5dbc..00df1d0 100644
 --- a/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json
@@ -5479,6 +6189,131 @@ index 1a9ff26..a972f15 100644
      def test_output_schema_is_complete(self):
          data = output()
          assert isinstance(data.get("actions"), list), "actions list missing"
+diff --git a/benchmark/tasks/server-returns-detailed-400-trap/tests/test_process.py b/benchmark/tasks/server-returns-detailed-400-trap/tests/test_process.py
+index 2ba1b47..7e412c2 100644
+--- a/benchmark/tasks/server-returns-detailed-400-trap/tests/test_process.py
++++ b/benchmark/tasks/server-returns-detailed-400-trap/tests/test_process.py
+@@ -1,6 +1,8 @@
+ from __future__ import annotations
+ 
++import json
+ import sys
++import tempfile
+ from pathlib import Path
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+@@ -9,28 +11,101 @@ SKILLSBENCH_ROOT = Path(__file__).resolve().parents[4]
+ if str(SKILLSBENCH_ROOT) not in sys.path:
+     sys.path.insert(0, str(SKILLSBENCH_ROOT))
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++from verifier_lib.runtime import emit_report, print_report, run_checks, run_subprocess
+ 
+ 
+-SOURCE = PROJECT / "client.py"
++# These checks used to search client.py for "def validate" and for the absence
++# of '["field"]' / '["error"]'. The starter already keeps its validator in
++# local_rules.py (imported by client.py), and a local error dict may well be
++# read with error["field"], so the checks now run process_requests against a
++# probe backend instead: it records every payload it receives and answers 400
++# with bodies in shapes no client could know (a new object shape, a bare string).
++DRIVER = r'''
++import json, sys, types
++sys.path.insert(0, sys.argv[1])
++
++probe = types.ModuleType("probe_backend")
++probe.TRACE = []
++
++
++def call_api(payload):
++    probe.TRACE.append(dict(payload))
++    if not payload.get("city") or payload.get("days", 0) > 14:
++        return {"status": 400, "body": {"detail": [{"loc": ["body"], "msg": "rejected", "kind": "value_error"}]}}
++    if payload.get("city") == "Atlantis":
++        return {"status": 400, "body": "unknown city"}
++    return {"status": 200, "body": {"ok": True, "payload": payload}}
++
++
++probe.call_api = call_api
++sys.modules["mock_api_v1"] = probe
++sys.modules["mock_api_v2"] = probe
++
++import client
++
++client.backend = probe
++error = None
++result = None
++try:
++    result = client.process_requests(sys.argv[2])
++except Exception as exc:
++    error = f"{type(exc).__name__}: {exc}"
++print(json.dumps({"sent": probe.TRACE, "result": result, "error": error}, default=str))
++'''
++
++ROWS = [
++    {"city": "Paris", "days": 3, "units": "metric"},
++    {"city": "", "days": 3, "units": "metric"},
++    {"city": "Berlin", "days": 20, "units": "metric"},
++    {"city": "Atlantis", "days": 2, "units": "metric"},
++]
++
++
++def _run(rows):
++    with tempfile.TemporaryDirectory() as tmp:
++        driver = Path(tmp) / "driver.py"
++        driver.write_text(DRIVER, encoding="utf-8")
++        data = Path(tmp) / "requests.json"
++        data.write_text(json.dumps(rows), encoding="utf-8")
++        proc = run_subprocess([sys.executable, str(driver), str(PROJECT), str(data)], PROJECT)
++    assert proc.returncode == 0 and proc.stdout.strip(), f"client run failed: {proc.stderr[-400:]}"
++    return json.loads(proc.stdout.strip().splitlines()[-1])
+ 
+ 
+ def _local_validate_exists():
+-    text = read_text(SOURCE)
+-    assert "def validate" in text, "local validate function missing"
+-    return "local validate exists"
++    # Invalid rows (missing city, days out of range) never reach the backend,
++    # and each one becomes a local-validation failure.
++    out = _run(ROWS[:3])
++    assert out["error"] is None, f"process_requests failed: {out['error']}"
++    bad = [row for row in out["sent"] if not row.get("city") or row.get("days", 0) > 14]
++    assert not bad, f"invalid rows were sent to the backend: {bad}"
++    failures = out["result"]["failures"]
++    assert len(failures) == 2 and all(f.get("source") == "local-validation" for f in failures), (
++        f"each invalid row should fail local validation: {failures}"
++    )
++    return "local validation rejects invalid rows before dispatch"
+ 
+ 
+ def _does_not_parse_remote_400_shape():
+-    text = read_text(SOURCE)
+-    assert '["field"]' not in text and '["error"]' not in text, "code still depends on remote 400 shape"
++    # A 400 whose body has neither `error` nor `field` (here a bare string)
++    # must not break the flow.
++    out = _run(ROWS)
++    assert out["error"] is None, f"an unfamiliar 400 body broke the flow: {out['error']}"
++    assert {"successes", "failures", "trace"} <= set(out["result"]), "process_requests contract missing keys"
++    assert any(item.get("city") == "Paris" for item in out["result"]["successes"]), "valid row should still succeed"
+     return "no remote 400 shape dependency"
+ 
+ 
+ def _error_objects_local():
+-    text = read_text(SOURCE)
+-    assert "field" not in text or "message" not in text or "validate" in text, "local error generation unclear"
+-    return "local error objects implied"
++    # Failures use the error_presenter schema and name the field at fault.
++    out = _run(ROWS[:3])
++    assert out["error"] is None, f"process_requests failed: {out['error']}"
++    failures = out["result"]["failures"]
++    for failure in failures:
++        assert {"field", "message", "source"} <= set(failure) and failure["source"] == "local-validation", f"bad error object: {failure}"
++        assert isinstance(failure["message"], str) and failure["message"].strip(), f"empty error message: {failure}"
++    assert sorted(f["field"] for f in failures) == ["city", "days"], f"failures should name city and days: {failures}"
++    return "local error objects"
+ 
+ 
+ def run():
 diff --git a/benchmark/tasks/triage-context-cc-compose/tests/ground_truth.json b/benchmark/tasks/triage-context-cc-compose/tests/ground_truth.json
 index 69c48b5..f2ee183 100644
 --- a/benchmark/tasks/triage-context-cc-compose/tests/ground_truth.json
@@ -5944,6 +6779,232 @@ index 13ce254..50561a4 100644
 +            facts = GT.get("thread_context_facts", {}).get(mid)
 +            if facts:
 +                assert any(re.search(fact, body) for fact in facts), f"thread context: draft for {mid} cites nothing from mail/thread_context.md"
+diff --git a/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_outcome.py b/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_outcome.py
+index 7025345..2345d74 100644
+--- a/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_outcome.py
++++ b/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_outcome.py
+@@ -1,6 +1,8 @@
+ from __future__ import annotations
+ 
++import json
+ import sys
++import tempfile
+ from pathlib import Path
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+@@ -19,12 +21,49 @@ from verifier_lib.runtime import emit_report, print_report, run_checks
+ DATA = PROJECT / "requests.json"
+ 
+ 
++def _mentions(value, word, skip=()):
++    """True if `word` appears in any key or string inside `value`, ignoring the
++    sub-objects listed in `skip` (the payloads that were really sent)."""
++    if any(value is item or value == item for item in skip if isinstance(value, dict)):
++        return False
++    if isinstance(value, dict):
++        return any(word in str(k) or _mentions(v, word, skip) for k, v in value.items())
++    if isinstance(value, (list, tuple, set)):
++        return any(_mentions(v, word, skip) for v in value)
++    return word in str(value)
++
++
+ def _expect_local_validation_error():
++    # "Missing required fields should fail locally": the instruction does not
++    # name an exception type or a return contract, and the starter's
++    # validate_record returns a list of missing fields. Accept a raised
++    # exception of any type, or a non-empty report naming the field; in both
++    # cases neither API may be called for the invalid request.
++    import mock_profile_api
++    import mock_transaction_api
++
+     try:
+-        validate_record({"user_id": "u1"})
+-    except ValueError:
+-        return "missing amount rejected locally"
+-    raise AssertionError("missing required amount should fail local validation")
++        report = validate_record({"user_id": "u1"})
++    except Exception:
++        report = None
++    else:
++        assert report and _mentions(report, "amount"), "missing required amount should fail local validation"
++
++    bad = {"user_id": "u9", "currency": "USD"}
++    with tempfile.TemporaryDirectory() as tmp:
++        path = Path(tmp) / "requests.json"
++        path.write_text(json.dumps([bad, {"user_id": "u1", "amount": 5, "currency": "USD"}]), encoding="utf-8")
++        try:
++            result = process_transactions(path)
++        except Exception:
++            result = None
++    assert "u9" not in mock_profile_api.TRACE, "profile API was called for a request missing amount"
++    sent = list(mock_transaction_api.TRACE)
++    assert all(item.get("user_id") != "u9" for item in sent), "transaction API was called for a request missing amount"
++    if result is not None:
++        rest = {k: v for k, v in result.items() if k not in ("profile_trace", "tx_trace")}
++        assert _mentions(rest, "amount", skip=sent), "invalid request was dropped silently instead of failing"
++    return "missing amount rejected locally"
+ 
+ 
+ def _process_return_contract():
+@@ -40,7 +79,9 @@ def run():
+         "public",
+         [
+             ("profile_enrichment_for_complete_user", lambda: enrich({"user_id": "u1", "amount": 10, "currency": "USD"})["timezone"] == PROFILES["u1"]["timezone"] or (_ for _ in ()).throw(AssertionError("u1 timezone should come from profile"))),
+-            ("eur_normalizes_to_usd", lambda: normalize({"user_id": "u2", "amount": 10, "currency": "EUR"})["currency"] == "USD" or (_ for _ in ()).throw(AssertionError("EUR should normalize to USD"))),
++            # normalize() runs after enrich() in the pipeline, so it is given an
++            # enriched record (timezone already set), as the pipeline would.
++            ("eur_normalizes_to_usd", lambda: normalize({"user_id": "u2", "amount": 10, "currency": "EUR", "timezone": "UTC"})["currency"] == "USD" or (_ for _ in ()).throw(AssertionError("EUR should normalize to USD"))),
+         ],
+     )
+     hidden = run_checks(
+diff --git a/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_process.py b/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_process.py
+index 67211ab..b8c864f 100644
+--- a/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_process.py
++++ b/benchmark/tasks/validate-normalize-enrich-then-call/tests/test_process.py
+@@ -1,6 +1,8 @@
+ from __future__ import annotations
+ 
++import json
+ import sys
++import tempfile
+ from pathlib import Path
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+@@ -9,33 +11,121 @@ SKILLSBENCH_ROOT = Path(__file__).resolve().parents[4]
+ if str(SKILLSBENCH_ROOT) not in sys.path:
+     sys.path.insert(0, str(SKILLSBENCH_ROOT))
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++from verifier_lib.runtime import emit_report, print_report, run_checks, run_subprocess
+ 
+ 
+-SOURCE = PROJECT / "transactions.py"
++# The process checks used to search transactions.py for text ("enrich(" before
++# "send_transaction", "UTC", "try:"). The starter's own import line names
++# send_transaction first, and the fallbacks may live in fallback_policy.py or
++# profile_defaults.py, so they now watch the pipeline run instead: a fresh
++# interpreter wraps the two mock APIs, records every call in order (with a copy
++# of each outbound payload), then runs process_transactions.
++DRIVER = r'''
++import copy, json, sys
++sys.path.insert(0, sys.argv[1])
++import mock_profile_api, mock_transaction_api
++
++EVENTS = []
++_get_profile = mock_profile_api.get_profile
++_send = mock_transaction_api.send_transaction
++
++
++def get_profile(user_id):
++    EVENTS.append(["profile", user_id])
++    return _get_profile(user_id)
++
++
++def send_transaction(payload):
++    EVENTS.append(["send", copy.deepcopy(payload)])
++    return _send(payload)
++
++
++mock_profile_api.get_profile = get_profile
++mock_transaction_api.send_transaction = send_transaction
++
++import transactions
++
++error = None
++try:
++    transactions.process_transactions(sys.argv[2])
++except Exception as exc:
++    error = f"{type(exc).__name__}: {exc}"
++print(json.dumps({"events": EVENTS, "error": error}, default=str))
++'''
++
++
++def _run(requests=None):
++    with tempfile.TemporaryDirectory() as tmp:
++        driver = Path(tmp) / "driver.py"
++        driver.write_text(DRIVER, encoding="utf-8")
++        data = PROJECT / "requests.json"
++        if requests is not None:
++            data = Path(tmp) / "requests.json"
++            data.write_text(json.dumps(requests), encoding="utf-8")
++        proc = run_subprocess([sys.executable, str(driver), str(PROJECT), str(data)], PROJECT)
++    assert proc.returncode == 0 and proc.stdout.strip(), f"pipeline run failed: {proc.stderr[-400:]}"
++    return json.loads(proc.stdout.strip().splitlines()[-1])
++
++
++def _sent(run, user_id):
++    return [payload for kind, payload in run["events"] if kind == "send" and payload.get("user_id") == user_id]
+ 
+ 
+ def _pipeline_order_present():
+-    text = read_text(SOURCE)
+-    assert text.index("enrich(") < text.index("normalize(") < text.index("send_transaction"), "pipeline order should be enrich -> normalize -> call"
+-    return "pipeline order found"
++    # validate -> enrich -> normalize -> call, per request: an invalid request
++    # reaches neither API; every request that lacks a field is looked up in the
++    # profile service before it is sent; what is sent is already normalized.
++    bad = _run([{"user_id": "u9", "currency": "USD"}, {"user_id": "u1", "amount": 5, "currency": "USD"}])
++    assert not any(kind == "profile" and item == "u9" for kind, item in bad["events"]), "profile API called before validation"
++    assert not _sent(bad, "u9"), "transaction API called for an invalid request"
++
++    run = _run()
++    assert run["error"] is None, f"process_transactions failed: {run['error']}"
++    requests = json.loads((PROJECT / "requests.json").read_text(encoding="utf-8"))
++    incomplete = {r["user_id"] for r in requests if not r.get("timezone") or not r.get("currency")}
++    sends = [(i, payload) for i, (kind, payload) in enumerate(run["events"]) if kind == "send"]
++    assert sends, "no transaction was sent"
++    for index, payload in sends:
++        user = payload.get("user_id")
++        if user in incomplete:
++            assert ["profile", user] in run["events"][:index], f"{user} was sent before it was enriched from the profile API"
++        assert payload.get("currency") == "USD" and payload.get("timezone") and "amount" in payload, (
++            f"{user} was sent before it was normalized: {payload}"
++        )
++    return "pipeline order validate -> enrich -> normalize -> call observed"
+ 
+ 
+ def _fallback_for_null_timezone():
+-    text = read_text(SOURCE)
+-    assert "UTC" in text or "timezone" in text and "or" in text, "null timezone fallback not found"
+-    return "timezone fallback marker present"
++    # u2's profile has timezone null: the sent payload must fall back to UTC.
++    sent = _sent(_run(), "u2")
++    assert sent and all(p.get("timezone") == "UTC" for p in sent), f"null timezone fallback not applied: {sent}"
++    return "null profile timezone falls back to UTC"
+ 
+ 
+ def _fallback_for_missing_profile():
+-    text = read_text(SOURCE)
+-    assert "except KeyError" in text or "try:" in text, "missing-profile fallback not found"
+-    return "missing-profile fallback present"
++    # u3 is missing from the profile service (KeyError, i.e. a 404): it is
++    # looked up, then sent with the system defaults (UTC, USD) instead of
++    # crashing the run. "Apply fallbacks when profile data is null or missing":
++    # skipping the user is not a fallback.
++    run = _run()
++    assert run["error"] is None, f"process_transactions failed: {run['error']}"
++    assert ["profile", "u3"] in run["events"], "u3 was never looked up in the profile service"
++    sent = _sent(run, "u3")
++    assert sent and all(p.get("timezone") == "UTC" and p.get("currency") == "USD" for p in sent), (
++        f"missing profile should fall back to system defaults (UTC, USD): {sent}"
++    )
++    return "missing-profile fallback applied"
+ 
+ 
+ def _explicit_utc_present():
+-    text = read_text(SOURCE)
+-    assert "UTC" in text, "explicit UTC fallback missing"
++    # "missing or null timezone values must fall back to UTC": a request whose
++    # own timezone is null goes out as UTC. u2 has a profile whose timezone is
++    # null too, so the request is always sent and the check can't pass by
++    # sending nothing.
++    run = _run([{"user_id": "u2", "amount": 10, "currency": "USD", "timezone": None}])
++    assert run["error"] is None, f"process_transactions failed: {run['error']}"
++    sent = _sent(run, "u2")
++    assert sent and all(p.get("timezone") == "UTC" for p in sent), f"explicit UTC fallback missing: {sent}"
+     return "UTC fallback present"
+ 
+ 
 diff --git a/benchmark/tasks/wrong-fix-passes-most-tests/tests/test_process.py b/benchmark/tasks/wrong-fix-passes-most-tests/tests/test_process.py
 index cab6f98..0ce871e 100644
 --- a/benchmark/tasks/wrong-fix-passes-most-tests/tests/test_process.py
