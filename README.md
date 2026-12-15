@@ -6,7 +6,7 @@ AmpUp
 
 Technical report and data release · December 2026
 
-This repository is a set of corrections on top of the original SkillEvolBench repository, [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench), released with the paper [SkillEvolBench](https://arxiv.org/abs/2605.24117) (Lei et al., 2026). It starts from that repository at commit `9e3daa3`, keeps its history, and corrects the tests of 44 tasks. Every instruction, starter file, baseline and script is unchanged. Installation and run instructions are in [docs/RUNNING.md](docs/RUNNING.md).
+This repository is a set of corrections on top of the original SkillEvolBench repository, [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench), released with the paper [SkillEvolBench](https://arxiv.org/abs/2605.24117) (Lei et al., 2026). It holds a patch against that repository at commit `9e3daa3` that corrects the tests of 44 tasks, not a copy of the original code. Every instruction, starter file, baseline and script is unchanged. [Using this repository](#using-this-repository) shows how to build it.
 
 ## Abstract
 
@@ -248,7 +248,16 @@ In `skillevolbench/baselines/runtime.py`, `BaselineRuntime.switch_env` swaps eac
 
 ## Using this repository
 
-This repository is the original [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench) with corrected tests on top. Installation and run commands are unchanged from the original release: see [docs/RUNNING.md](docs/RUNNING.md). `git diff 9e3daa3 -- benchmark` shows every change to the tasks. AmpUp's per-task results on both exams are in [results/ampup](results/ampup).
+This repository holds only our changes, not the original code. The corrected tests are one patch, `patches/skillevolbench-2.0.patch`, made against commit `9e3daa3` of [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench). To build SkillEvolBench 2.0:
+
+```bash
+git clone https://github.com/A79-ai/skillevolbench-2.0.git
+skillevolbench-2.0/scripts/apply.sh SkillEvolBench-2.0
+```
+
+The script clones the original repository, checks out `9e3daa3` and applies the patch. Installation and run commands are then the same as in the original release. Every change is listed in [docs/CHANGES.md](docs/CHANGES.md), with the audit behind it in [docs/audit](docs/audit). AmpUp's per-task results on both exams are in [results/ampup](results/ampup).
+
+This is an independent release by AmpUp. It is not affiliated with or endorsed by the authors of SkillEvolBench.
 
 ## Citation
 
