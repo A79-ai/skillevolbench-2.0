@@ -1,0 +1,2250 @@
+{
+ "benchmark": "original-exam",
+ "model": "claude-sonnet-5-5",
+ "tries_per_task": 3,
+ "note": "SkillEvolBench as released (commit 9e3daa3). Each list holds the 3 tries of a task, true = every check passed.",
+ "methods": {
+  "no_skill": {
+   "label": "No skill",
+   "passes": 102,
+   "tries": 270,
+   "exam_success_pct": 37.8,
+   "failed_tries": 168,
+   "by_area": {
+    "Code": 26,
+    "Tools & APIs": 17,
+    "Data & SQL": 18,
+    "Documents": 25,
+    "Research": 13,
+    "Email & calendar": 3
+   },
+   "by_exam_type": {
+    "context_shift": 39,
+    "trap": 45,
+    "composition": 18
+   }
+  },
+  "raw_trajectory": {
+   "label": "Raw-Trajectory (the paper's baseline)",
+   "passes": 92,
+   "tries": 270,
+   "exam_success_pct": 34.1,
+   "failed_tries": 178,
+   "by_area": {
+    "Code": 20,
+    "Tools & APIs": 16,
+    "Data & SQL": 14,
+    "Documents": 21,
+    "Research": 18,
+    "Email & calendar": 3
+   },
+   "by_exam_type": {
+    "context_shift": 29,
+    "trap": 47,
+    "composition": 16
+   }
+  },
+  "experience_always": {
+   "label": "Experience + Always (the paper's method)",
+   "passes": 108,
+   "tries": 270,
+   "exam_success_pct": 40.0,
+   "failed_tries": 162,
+   "by_area": {
+    "Code": 23,
+    "Tools & APIs": 23,
+    "Data & SQL": 13,
+    "Documents": 25,
+    "Research": 19,
+    "Email & calendar": 5
+   },
+   "by_exam_type": {
+    "context_shift": 37,
+    "trap": 49,
+    "composition": 22
+   }
+  },
+  "ampup": {
+   "label": "AmpUp skill learner",
+   "passes": 131,
+   "tries": 270,
+   "exam_success_pct": 48.5,
+   "failed_tries": 139,
+   "by_area": {
+    "Code": 25,
+    "Tools & APIs": 22,
+    "Data & SQL": 18,
+    "Documents": 33,
+    "Research": 28,
+    "Email & calendar": 5
+   },
+   "by_exam_type": {
+    "context_shift": 48,
+    "trap": 55,
+    "composition": 28
+   }
+  }
+ },
+ "tasks": {
+  "E1-LS1-T4": {
+   "area": "Code",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E1-LS1-T5": {
+   "area": "Code",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E1-LS1-T6": {
+   "area": "Code",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E1-LS2-T4": {
+   "area": "Code",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E1-LS2-T5": {
+   "area": "Code",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    false,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E1-LS2-T6": {
+   "area": "Code",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E1-LS3-T4": {
+   "area": "Code",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    false,
+    true
+   ],
+   "ampup": [
+    false,
+    true,
+    false
+   ]
+  },
+  "E1-LS3-T5": {
+   "area": "Code",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E1-LS3-T6": {
+   "area": "Code",
+   "exam_type": "composition",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E1-LS4-T4": {
+   "area": "Code",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E1-LS4-T5": {
+   "area": "Code",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E1-LS4-T6": {
+   "area": "Code",
+   "exam_type": "composition",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E1-LS5-T4": {
+   "area": "Code",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E1-LS5-T5": {
+   "area": "Code",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E1-LS5-T6": {
+   "area": "Code",
+   "exam_type": "composition",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E2-LS1-T4": {
+   "area": "Tools & APIs",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E2-LS1-T5": {
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E2-LS1-T6": {
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E2-LS2-T4": {
+   "area": "Tools & APIs",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E2-LS2-T5": {
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E2-LS2-T6": {
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    false,
+    true,
+    false
+   ]
+  },
+  "E2-LS3-T4": {
+   "area": "Tools & APIs",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    false,
+    true
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    false
+   ]
+  },
+  "E2-LS3-T5": {
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E2-LS3-T6": {
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E2-LS4-T4": {
+   "area": "Tools & APIs",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E2-LS4-T5": {
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E2-LS4-T6": {
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E2-LS5-T4": {
+   "area": "Tools & APIs",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    true,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    true
+   ]
+  },
+  "E2-LS5-T5": {
+   "area": "Tools & APIs",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E2-LS5-T6": {
+   "area": "Tools & APIs",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS1-T4": {
+   "area": "Data & SQL",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E3-LS1-T5": {
+   "area": "Data & SQL",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E3-LS1-T6": {
+   "area": "Data & SQL",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS2-T4": {
+   "area": "Data & SQL",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    false,
+    true
+   ],
+   "experience_always": [
+    false,
+    true,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E3-LS2-T5": {
+   "area": "Data & SQL",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E3-LS2-T6": {
+   "area": "Data & SQL",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS3-T4": {
+   "area": "Data & SQL",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS3-T5": {
+   "area": "Data & SQL",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS3-T6": {
+   "area": "Data & SQL",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS4-T4": {
+   "area": "Data & SQL",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS4-T5": {
+   "area": "Data & SQL",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E3-LS4-T6": {
+   "area": "Data & SQL",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS5-T4": {
+   "area": "Data & SQL",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E3-LS5-T5": {
+   "area": "Data & SQL",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E3-LS5-T6": {
+   "area": "Data & SQL",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E4-LS1-T4": {
+   "area": "Documents",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    false,
+    true
+   ]
+  },
+  "E4-LS1-T5": {
+   "area": "Documents",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    true,
+    true
+   ]
+  },
+  "E4-LS1-T6": {
+   "area": "Documents",
+   "exam_type": "composition",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS2-T4": {
+   "area": "Documents",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    false,
+    true
+   ],
+   "ampup": [
+    true,
+    false,
+    true
+   ]
+  },
+  "E4-LS2-T5": {
+   "area": "Documents",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS2-T6": {
+   "area": "Documents",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E4-LS3-T4": {
+   "area": "Documents",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS3-T5": {
+   "area": "Documents",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E4-LS3-T6": {
+   "area": "Documents",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    true,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS4-T4": {
+   "area": "Documents",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    false,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS4-T5": {
+   "area": "Documents",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS4-T6": {
+   "area": "Documents",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E4-LS5-T4": {
+   "area": "Documents",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    true,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS5-T5": {
+   "area": "Documents",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E4-LS5-T6": {
+   "area": "Documents",
+   "exam_type": "composition",
+   "no_skill": [
+    true,
+    false,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS1-T4": {
+   "area": "Research",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    true
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E5-LS1-T5": {
+   "area": "Research",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    false
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    false
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS1-T6": {
+   "area": "Research",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    true,
+    false
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS2-T4": {
+   "area": "Research",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    false,
+    false
+   ]
+  },
+  "E5-LS2-T5": {
+   "area": "Research",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS2-T6": {
+   "area": "Research",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E5-LS3-T4": {
+   "area": "Research",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS3-T5": {
+   "area": "Research",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    true,
+    false
+   ],
+   "experience_always": [
+    true,
+    true,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS3-T6": {
+   "area": "Research",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    true,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E5-LS4-T4": {
+   "area": "Research",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E5-LS4-T5": {
+   "area": "Research",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS4-T6": {
+   "area": "Research",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    true,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E5-LS5-T4": {
+   "area": "Research",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    true,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS5-T5": {
+   "area": "Research",
+   "exam_type": "trap",
+   "no_skill": [
+    true,
+    false,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    false,
+    false,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E5-LS5-T6": {
+   "area": "Research",
+   "exam_type": "composition",
+   "no_skill": [
+    true,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E6-LS1-T4": {
+   "area": "Email & calendar",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS1-T5": {
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS1-T6": {
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS2-T4": {
+   "area": "Email & calendar",
+   "exam_type": "context_shift",
+   "no_skill": [
+    true,
+    true,
+    true
+   ],
+   "raw_trajectory": [
+    true,
+    true,
+    true
+   ],
+   "experience_always": [
+    true,
+    true,
+    true
+   ],
+   "ampup": [
+    true,
+    true,
+    true
+   ]
+  },
+  "E6-LS2-T5": {
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    true,
+    true,
+    false
+   ],
+   "ampup": [
+    false,
+    true,
+    true
+   ]
+  },
+  "E6-LS2-T6": {
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS3-T4": {
+   "area": "Email & calendar",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS3-T5": {
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS3-T6": {
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS4-T4": {
+   "area": "Email & calendar",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS4-T5": {
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS4-T6": {
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS5-T4": {
+   "area": "Email & calendar",
+   "exam_type": "context_shift",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS5-T5": {
+   "area": "Email & calendar",
+   "exam_type": "trap",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  },
+  "E6-LS5-T6": {
+   "area": "Email & calendar",
+   "exam_type": "composition",
+   "no_skill": [
+    false,
+    false,
+    false
+   ],
+   "raw_trajectory": [
+    false,
+    false,
+    false
+   ],
+   "experience_always": [
+    false,
+    false,
+    false
+   ],
+   "ampup": [
+    false,
+    false,
+    false
+   ]
+  }
+ }
+}

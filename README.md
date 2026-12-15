@@ -248,7 +248,7 @@ In `skillevolbench/baselines/runtime.py`, `BaselineRuntime.switch_env` swaps eac
 
 ## Using this repository
 
-This repository is the original [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench) with corrected tests on top. Installation and run commands are unchanged from the original release: see [docs/RUNNING.md](docs/RUNNING.md). `git diff 9e3daa3 -- benchmark` shows every change to the tasks.
+This repository is the original [AIoT-MLSys-Lab/SkillEvolBench](https://github.com/AIoT-MLSys-Lab/SkillEvolBench) with corrected tests on top. Installation and run commands are unchanged from the original release: see [docs/RUNNING.md](docs/RUNNING.md). `git diff 9e3daa3 -- benchmark` shows every change to the tasks. AmpUp's per-task results on both exams are in [results/ampup](results/ampup).
 
 ## Citation
 
