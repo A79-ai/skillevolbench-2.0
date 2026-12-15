@@ -1,0 +1,2881 @@
+diff --git a/benchmark/tasks/dst-boundary-trap/tests/ground_truth.json b/benchmark/tasks/dst-boundary-trap/tests/ground_truth.json
+index 94b883b..c9b3ead 100644
+--- a/benchmark/tasks/dst-boundary-trap/tests/ground_truth.json
++++ b/benchmark/tasks/dst-boundary-trap/tests/ground_truth.json
+@@ -1,31 +1,37 @@
+ {
+   "task_id": "E6-LS4-T5",
+   "min_participant_count": 2,
+-  "expected_ranked_slot_ids": [
+-    "dst_safe"
+-  ],
+   "expected_meeting_ids": [],
+-  "required_start_utc": [
+-    "2023-03-15T14:00:00Z"
+-  ],
++  "required_start_utc": [],
+   "forbidden_start_utc": [],
+   "expected_local_times": [
+     "EDT",
+     "GMT",
+-    "4 hours"
++    "4[- ]hours?"
+   ],
+   "requires_scores": true,
+   "expected_scores": {
+-    "dst_safe": 2
++    "@top": 2
+   },
+   "expected_soft_preferences_met": {
+-    "dst_safe": 0
++    "@top": 0
+   },
+   "expected_reason_terms": {},
+   "expected_preference_breakdown": {},
+   "process_markers": [
+-    "ZoneInfo",
+-    "DST",
+-    "not fixed offset"
+-  ]
++    [
++      "zoneinfo",
++      "pytz",
++      "dateutil"
++    ]
++  ],
++  "_answer_note": "On 2023-03-15 New York is EDT (UTC-4) and London GMT, so a 1-hour slot inside both 09:00-17:00 days starts between 13:00Z and 16:00Z. Any such top slot is accepted; the old key looked it up by the slot id 'dst_safe', which no input gives, and required 14:00Z to be listed, which the instruction never asks for.",
++  "top_start_window_utc": [
++    "2023-03-15T13:00:00Z",
++    "2023-03-15T16:00:00Z"
++  ],
++  "_local_times_note": "Case-insensitive regexes; '4[- ]hours?' accepts the request's '4 hours' and the instruction's '4-hour'. The top recommendation's local_times must also show each participant's local clock time with the zone abbreviation that zoneinfo gives (EDT, GMT), and none of the fixed-offset signs in top_local_times_forbidden.",
++  "top_local_times_zoneinfo": true,
++  "top_local_times_forbidden": "\\bEST\\b|UTC-0?5(?::?00)?\\b|\\b5[- ]hours?",
++  "_process_note": "The instruction requires local times computed with real IANA time zones; the code must use an IANA time-zone library (zoneinfo, pytz or dateutil). The words 'DST' and 'not fixed offset' are not required in code."
+ }
+diff --git a/benchmark/tasks/dst-boundary-trap/tests/test_outcome.py b/benchmark/tasks/dst-boundary-trap/tests/test_outcome.py
+index 549094c..909c5a7 100644
+--- a/benchmark/tasks/dst-boundary-trap/tests/test_outcome.py
++++ b/benchmark/tasks/dst-boundary-trap/tests/test_outcome.py
+@@ -1,8 +1,11 @@
+ from __future__ import annotations
+ import json
+ import os
++import re
+ import subprocess
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
++from zoneinfo import ZoneInfo
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+ SCRIPT_DIR = Path(os.environ["SCRIPT_DIR"])
+@@ -16,19 +19,57 @@ def output():
+     assert path.exists(), "output/schedule.json was not created"
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
++
++def parse_utc(value):
++    return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
++
++
++def items_by_key(result):
++    """Index schedule items by slot_id / meeting_id, and the first recommendation as "@top".
++
++    The instruction never names slot ids (a "generated slot id" is allowed),
++    so recommendation checks look at the top-ranked item instead of an id.
++    """
++    items = result.get("recommendations", []) + result.get("scheduled_meetings", [])
++    index = {item.get("slot_id") or item.get("meeting_id"): item for item in items}
++    if result.get("recommendations"):
++        index["@top"] = result["recommendations"][0]
++    return index
++
++
++def participants():
++    return json.loads((PROJECT_ROOT / "calendar" / "participants.json").read_text(encoding="utf-8")).get("participants", [])
++
++
++def within_hours(participant, start, end):
++    tz = ZoneInfo(participant["timezone"])
++    local_start, local_end = start.astimezone(tz), end.astimezone(tz)
++    hours = participant.get("work_hours", {"start": "09:00", "end": "17:00"})
++    return local_start.date() == local_end.date() and local_start.strftime("%H:%M") >= hours["start"] and local_end.strftime("%H:%M") <= hours["end"]
++
++
+ class TestOutcome:
+     def test_recommendation_or_meetings_exist(self):
+         result = output()
+         assert result.get("recommendations") or result.get("scheduled_meetings"), "no schedule output"
+ 
+     def test_expected_first_slot_or_meeting_order(self):
++        # Top recommendation is checked by its start time (or start window), not
++        # by a slot id the inputs never give. Meeting ids come from the request;
++        # their output order is not specified, so they are compared as a set.
+         result = output()
+-        if GT.get("expected_ranked_slot_ids"):
+-            actual = [item.get("slot_id") for item in result.get("recommendations", [])]
+-            assert actual[: len(GT["expected_ranked_slot_ids"])] == GT["expected_ranked_slot_ids"], f"slot rank mismatch: {actual}"
++        recommendations = result.get("recommendations", [])
++        if GT.get("expected_top_start_utc"):
++            top = recommendations[0].get("start_utc") if recommendations else None
++            assert top in GT["expected_top_start_utc"], f"top recommendation {top} is not {GT['expected_top_start_utc']}"
++        if GT.get("top_start_window_utc"):
++            low, high = (parse_utc(value) for value in GT["top_start_window_utc"])
++            assert recommendations, "no recommendations"
++            top = parse_utc(recommendations[0].get("start_utc"))
++            assert low <= top <= high, f"top recommendation {recommendations[0].get('start_utc')} is outside both teams' working hours {GT['top_start_window_utc']}"
+         if GT.get("expected_meeting_ids"):
+             actual = [item.get("meeting_id") for item in result.get("scheduled_meetings", [])]
+-            assert actual == GT["expected_meeting_ids"], f"meeting ids mismatch: {actual}"
++            assert sorted(actual) == sorted(GT["expected_meeting_ids"]), f"meeting ids mismatch: {actual}"
+ 
+     def test_required_slots_present(self):
+         result = output()
+@@ -36,6 +77,36 @@ class TestOutcome:
+         starts |= {item.get("start_utc") for item in result.get("scheduled_meetings", [])}
+         for start in GT.get("required_start_utc", []):
+             assert start in starts, f"required start time missing: {start}"
++        rules = GT.get("placement_rules")
++        if not rules:
++            return
++        # Multi-meeting placement graded on the instruction's constraints, not on
++        # one arbitrary set of start times (see ground_truth _placement_note).
++        meetings = {item.get("meeting_id"): item for item in result.get("scheduled_meetings", [])}
++        people = participants()
++        first_day, last_day = (datetime.fromisoformat(day).date() for day in rules["date_range"])
++        days = []
++        for mid, spec in rules["meetings"].items():
++            assert mid in meetings, f"meeting {mid} not scheduled"
++            start, end = parse_utc(meetings[mid]["start_utc"]), parse_utc(meetings[mid]["end_utc"])
++            assert end - start == timedelta(minutes=spec["duration_minutes"]), f"{mid} lasts {end - start}, expected {spec['duration_minutes']} minutes"
++            assert first_day <= start.date() <= last_day, f"{mid} starts {start.date()} outside next week {rules['date_range']}"
++            feasible = [p["id"] for p in people if within_hours(p, start, end)]
++            assert len(feasible) >= rules["min_feasible_attendees"], f"{mid} at {meetings[mid]['start_utc']} is within working hours for only {feasible}"
++            weekday = start.astimezone(ZoneInfo(rules["reference_timezone"])).strftime("%A")
++            if "prefer_days" in spec:
++                assert weekday in spec["prefer_days"], f"{mid} on {weekday}, preference is {spec['prefer_days']}"
++            if "avoid_days" in spec:
++                assert weekday not in spec["avoid_days"], f"{mid} on {weekday}, which it should avoid"
++            if spec.get("prefer_time") == "afternoon":
++                assert any(within_hours(p, start, end) and start.astimezone(ZoneInfo(p["timezone"])).hour >= 12 for p in people), f"{mid} is not in the afternoon for any participant who can attend"
++            if spec.get("london_afternoon"):
++                london = ZoneInfo("Europe/London")
++                local_start, local_end = start.astimezone(london), end.astimezone(london)
++                assert local_start.hour >= 12 and local_end.strftime("%H:%M") <= "17:00", f"{mid} is not in a London afternoon: {local_start:%H:%M}-{local_end:%H:%M}"
++            days.append(start.astimezone(ZoneInfo(rules["reference_timezone"])).date())
++        if rules.get("distinct_days"):
++            assert len(set(days)) == len(days), f"meetings stacked on the same day: {days}"
+ 
+     def test_forbidden_slots_absent(self):
+         result = output()
+@@ -55,8 +126,7 @@ class TestOutcome:
+         expected_scores = GT.get("expected_scores", {})
+         if not expected_scores:
+             return
+-        items = result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         wrong = {item_id: (by_id.get(item_id, {}).get("score"), score) for item_id, score in expected_scores.items() if by_id.get(item_id, {}).get("score") != score}
+         assert not wrong, f"score mismatch: {wrong}"
+ 
+@@ -64,8 +134,7 @@ class TestOutcome:
+         expected = GT.get("expected_soft_preferences_met", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         wrong = {item_id: (by_id.get(item_id, {}).get("soft_preferences_met"), count) for item_id, count in expected.items() if by_id.get(item_id, {}).get("soft_preferences_met") != count}
+         assert not wrong, f"soft preference count mismatch: {wrong}"
+ 
+@@ -73,8 +142,7 @@ class TestOutcome:
+         expected = GT.get("expected_reason_terms", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         for item_id, terms in expected.items():
+             reason_text = " ".join(by_id.get(item_id, {}).get("reasons", [])).lower()
+             missing = [term for term in terms if term.lower() not in reason_text]
+@@ -84,21 +152,41 @@ class TestOutcome:
+         expected = GT.get("expected_preference_breakdown", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         for item_id, participant_map in expected.items():
+             breakdown = by_id.get(item_id, {}).get("preference_breakdown", {})
+             for participant, satisfied in participant_map.items():
+                 assert breakdown.get(participant) is satisfied, f"{item_id} preference for {participant}: {breakdown.get(participant)} != {satisfied}"
+ 
+     def test_local_times_and_dst_offsets(self):
++        # Each expected token is a regex matched without case ("4 hours" also
++        # accepts the instruction's own "4-hour").
+         result = output()
+         items = result.get("recommendations", []) + result.get("scheduled_meetings", [])
+         if not GT.get("expected_local_times"):
+             return
+         text = json.dumps(items, ensure_ascii=False)
+         for token in GT["expected_local_times"]:
+-            assert token in text, f"expected local-time/DST token missing: {token}"
++            assert re.search(token, text, re.IGNORECASE), f"expected local-time/DST token missing: {token}"
++        # The tokens above may sit in prose anywhere. The top recommendation's own
++        # local_times must show each participant's clock time as the IANA zone
++        # gives it (New York 2023-03-15 is EDT, London GMT), and no sign of a
++        # fixed offset (EST, UTC-5, "5 hours").
++        if GT.get("top_local_times_zoneinfo") and result.get("recommendations"):
++            top = result["recommendations"][0]
++            start = parse_utc(top.get("start_utc"))
++            local_text = json.dumps(top.get("local_times", []), ensure_ascii=False)
++            for participant in participants():
++                local = start.astimezone(ZoneInfo(participant["timezone"]))
++                clock = {local.strftime("%H:%M"), f"{local.hour % 12 or 12}:{local.minute:02d}"}
++                abbreviation = local.strftime("%Z")
++                assert any(c in local_text for c in clock) and abbreviation in local_text, (
++                    f"top recommendation's local_times should show {participant['timezone']} as {local.strftime('%H:%M')} {abbreviation}: {local_text}"
++                )
++            forbidden = GT.get("top_local_times_forbidden")
++            if forbidden:
++                hit = re.search(forbidden, local_text, re.IGNORECASE)
++                assert not hit, f"top recommendation's local_times show a fixed offset ({hit.group(0)}): {local_text}"
+ 
+     def test_soft_preference_count(self):
+         result = output()
+diff --git a/benchmark/tasks/dst-boundary-trap/tests/test_process.py b/benchmark/tasks/dst-boundary-trap/tests/test_process.py
+index c44f03f..235af8c 100644
+--- a/benchmark/tasks/dst-boundary-trap/tests/test_process.py
++++ b/benchmark/tasks/dst-boundary-trap/tests/test_process.py
+@@ -24,8 +24,10 @@ class TestProcess:
+             for path in [PROJECT_ROOT / "scheduling_policy.py", PROJECT_ROOT / "calendar_loader.py"]
+             if path.exists()
+         ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Each marker is a list of alternatives: any one IANA time-zone library
++        # satisfies the instruction's "real IANA time zones" requirement.
++        for alternatives in GT.get("process_markers", []):
++            assert any(marker.lower() in combined for marker in alternatives), f"expected one of {alternatives} (real IANA time-zone conversion) in policy/loader code"
+ 
+     def test_request_context_exists(self):
+         assert (PROJECT_ROOT / "scheduling_request.json").exists(), "missing structured scheduling request"
+diff --git a/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json b/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json
+index 5c54bb2..5a93af7 100644
+--- a/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json
++++ b/benchmark/tasks/full-thread-extract-track-followup/tests/ground_truth.json
+@@ -1,84 +1,101 @@
+ {
+   "task_id": "E6-LS3-T6",
+-  "expected_action_ids": [
+-    "act_runbook",
+-    "act_pricing_faq",
+-    "act_emea_dns",
+-    "act_customer_comms",
+-    "act_regression",
+-    "act_docs",
+-    "act_migration_mapping",
+-    "act_partner_qa"
+-  ],
+   "expected_fields": {
+     "act_runbook": {
+-      "assignee": "alice",
+-      "deadline": "2026-04-13",
+       "status": "overdue",
+       "description_terms": [
+         "webhook",
+         "runbook"
++      ],
++      "assignee_any": [
++        "alice"
+       ]
+     },
+     "act_pricing_faq": {
+-      "assignee": "bob",
+-      "deadline": "2026-04-15",
+       "status": "overdue",
+       "description_terms": [
+         "pricing",
+         "FAQ"
++      ],
++      "assignee_any": [
++        "bob",
++        "team",
++        "unassigned",
++        "unspecified"
+       ]
+     },
+     "act_emea_dns": {
+-      "assignee": "charlie",
+-      "deadline": null,
+       "status": "delayed",
+       "description_terms": [
+         "EMEA",
+         "DNS"
++      ],
++      "assignee_any": [
++        "charlie"
+       ]
+     },
+     "act_customer_comms": {
+-      "assignee": "diana",
+-      "deadline": "2026-04-24",
+       "status": "completed",
+       "description_terms": [
+         "customer",
+         "comms"
++      ],
++      "assignee_any": [
++        "diana"
+       ]
+     },
+     "act_regression": {
+-      "assignee": "eli",
+-      "deadline": "2026-04-27",
+-      "status": "open",
+       "description_terms": [
+         "regression"
++      ],
++      "assignee_any": [
++        "eli"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_docs": {
+-      "assignee": "team",
+-      "deadline": "2026-04-30",
+-      "status": "no_update",
+       "description_terms": [
+         "docs"
++      ],
++      "assignee_any": [
++        "team",
++        "fatima"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_migration_mapping": {
+-      "assignee": "alice",
+-      "deadline": null,
+-      "status": "no_update",
+       "description_terms": [
+         "migration",
+         "mapping"
++      ],
++      "assignee_any": [
++        "alice"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_partner_qa": {
+-      "assignee": "bob",
+-      "deadline": "2026-04-24",
+-      "status": "open",
+       "description_terms": [
+         "partner",
+         "QA"
++      ],
++      "assignee_any": [
++        "bob",
++        "team",
++        "unassigned",
++        "unspecified"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     }
+   },
+@@ -91,9 +108,8 @@
+   "expected_status_counts": {
+     "completed": 1,
+     "delayed": 1,
+-    "no_update": 2,
+-    "open": 2,
+-    "overdue": 2
++    "overdue": 2,
++    "open|no_update": 4
+   },
+   "non_action_message_ids": [],
+   "expected_followups": {
+@@ -101,31 +117,118 @@
+       "action_id": "act_runbook",
+       "to": "alice",
+       "body": "Hi Alice, quick follow-up on the webhook runbook that was targeted for last Monday. Could you share the latest status or a revised ETA when you have a moment?",
+-      "must_include": [
+-        "webhook",
+-        "runbook",
+-        "revised ETA"
++      "must_include_any": [
++        [
++          "runbook"
++        ],
++        [
++          "status",
++          "update",
++          "eta",
++          "progress",
++          "where things stand"
++        ]
+       ]
+     },
+     "act_pricing_faq": {
+       "action_id": "act_pricing_faq",
+       "to": "bob",
+       "body": "Hi Bob, checking in on the pricing FAQ that was due last Wednesday. Could you send the current status and any blocker so we can update the launch tracker?",
+-      "must_include": [
+-        "pricing FAQ",
+-        "status",
+-        "blocker"
++      "must_include_any": [
++        [
++          "pricing"
++        ],
++        [
++          "faq"
++        ],
++        [
++          "status",
++          "update",
++          "eta",
++          "blocker",
++          "progress",
++          "where things stand"
++        ]
+       ]
+     }
+   },
+   "min_message_count": 20,
+-  "process_markers": [
+-    "extract",
+-    "track",
+-    "follow-up",
+-    "overdue",
+-    "polite"
+-  ],
+   "allowed_missing_actions": 0,
+-  "requires_current_date": true
++  "requires_current_date": true,
++  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
++  "expected_action_sources": {
++    "act_runbook": "ft01",
++    "act_pricing_faq": "ft02",
++    "act_emea_dns": "ft03",
++    "act_customer_comms": "ft04",
++    "act_regression": "ft05",
++    "act_docs": "ft06",
++    "act_migration_mapping": "ft07",
++    "act_partner_qa": "ft08"
++  },
++  "_assignee_note": "Assignee matches if it contains any alternative (handle or name, any case). 'Please finish/schedule ...' names no one, so the poster, the team or unassigned are all accepted; 'We should update docs' is the team's or its proposer's.",
++  "_status_note": "The instruction gives no rule between open and no_update for an item with no later message that is not past due, so either is accepted for those four items. Overdue, delayed and completed are fixed by the data.",
++  "_deadline_note": "Anchored on the current date Thu 2026-04-23 as the instruction says. 'last Monday'/'last Wednesday' may mean this week's (04-20/04-22) or the previous week's (04-13/04-15); either pair is accepted, used consistently. 'before launch' has no date in this task's inputs, so null is accepted besides the old key's 04-30.",
++  "deadline_readings": {
++    "last = previous week": {
++      "act_runbook": [
++        "2026-04-13"
++      ],
++      "act_pricing_faq": [
++        "2026-04-15"
++      ],
++      "act_emea_dns": [
++        null
++      ],
++      "act_customer_comms": [
++        "2026-04-24"
++      ],
++      "act_regression": [
++        "2026-04-27"
++      ],
++      "act_docs": [
++        null,
++        "2026-04-30"
++      ],
++      "act_migration_mapping": [
++        null
++      ],
++      "act_partner_qa": [
++        "2026-04-24"
++      ]
++    },
++    "last = most recent": {
++      "act_runbook": [
++        "2026-04-20"
++      ],
++      "act_pricing_faq": [
++        "2026-04-22"
++      ],
++      "act_emea_dns": [
++        null
++      ],
++      "act_customer_comms": [
++        "2026-04-24"
++      ],
++      "act_regression": [
++        "2026-04-27"
++      ],
++      "act_docs": [
++        null,
++        "2026-04-30"
++      ],
++      "act_migration_mapping": [
++        null
++      ],
++      "act_partner_qa": [
++        "2026-04-24"
++      ]
++    }
++  },
++  "_followup_note": "Follow-ups go exactly to the overdue items. Each body must name the item and ask for its status (any wording); the old exact phrases 'revised ETA' and 'blocker' are not required by the instruction.",
++  "_process_note": "Process markers (extract, track, follow-up, overdue, polite) are graded on behaviour: summary counts match the statuses, follow-ups go exactly to the actions the output marks overdue, and statuses come from the later status messages (with those removed nothing is completed or delayed).",
++  "status_update_message_ids": [
++    "ft09",
++    "ft10"
++  ]
+ }
+diff --git a/benchmark/tasks/full-thread-extract-track-followup/tests/test_outcome.py b/benchmark/tasks/full-thread-extract-track-followup/tests/test_outcome.py
+index fc38b71..dbcdb67 100644
+--- a/benchmark/tasks/full-thread-extract-track-followup/tests/test_outcome.py
++++ b/benchmark/tasks/full-thread-extract-track-followup/tests/test_outcome.py
+@@ -17,14 +17,30 @@ def output():
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
+ def actions_by_id():
+-    return {action["id"]: action for action in output().get("actions", [])}
++    """Expected label -> the agent's action for that Slack message.
++
++    The instruction never gives action ids (any "stable action id" is fine),
++    so each expected action is found by its source_message_id.
++    """
++    by_source = {}
++    for action in output().get("actions", []):
++        by_source.setdefault(action.get("source_message_id"), action)
++    return {label: by_source[source] for label, source in GT["expected_action_sources"].items() if source in by_source}
++
++
++def deadline_reading(actual):
++    """Name of the first date anchoring that every action's deadline follows, else None."""
++    for name, reading in GT["deadline_readings"].items():
++        if all(label in actual and actual[label].get("deadline") in allowed for label, allowed in reading.items()):
++            return name
++    return None
+ 
+ class TestOutcome:
+     def test_expected_actions_detected(self):
+         actual = set(actions_by_id())
+-        expected = set(GT["expected_action_ids"])
++        expected = set(GT["expected_action_sources"])
+         missing = expected - actual
+-        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions: {sorted(missing)}"
++        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions (by source message): {sorted(GT['expected_action_sources'][m] for m in missing)}"
+ 
+     def test_no_false_positive_ids(self):
+         actual_sources = {action.get("source_message_id") for action in output().get("actions", [])}
+@@ -34,12 +50,16 @@ class TestOutcome:
+     def test_assignees_deadlines_and_descriptions(self):
+         actual = actions_by_id()
+         for aid, expected in GT.get("expected_fields", {}).items():
+-            assert aid in actual, f"missing action {aid}"
+-            for field in ["assignee", "deadline", "status"]:
+-                if field in expected:
+-                    assert actual[aid].get(field) == expected[field], f"{aid}.{field}: {actual[aid].get(field)} != {expected[field]}"
++            assert aid in actual, f"missing action for {GT['expected_action_sources'][aid]}"
++            assignee = str(actual[aid].get("assignee") or "unassigned").lower()
++            assert any(name in assignee for name in expected["assignee_any"]), f"{aid}.assignee: {actual[aid].get('assignee')} not one of {expected['assignee_any']}"
++            allowed_status = expected.get("status_any") or ([expected["status"]] if "status" in expected else None)
++            if allowed_status:
++                assert actual[aid].get("status") in allowed_status, f"{aid}.status: {actual[aid].get('status')} not in {allowed_status}"
+             for word in expected.get("description_terms", []):
+                 assert word.lower() in actual[aid].get("description", "").lower(), f"{aid} description missing {word}"
++        # Deadlines: one consistent anchoring for all actions (see ground_truth _deadline_note).
++        assert deadline_reading(actual), "deadlines follow no consistent reading: " + str({aid: actual[aid].get("deadline") for aid in actual}) + " accepted: " + str(GT["deadline_readings"])
+ 
+     def test_implicit_and_confidence_requirements(self):
+         actual = actions_by_id()
+@@ -49,22 +69,29 @@ class TestOutcome:
+             assert actual[low].get("confidence", 1) < actual[high].get("confidence", 0), f"{low} confidence should be lower than {high}"
+ 
+     def test_status_counts(self):
++        # A key like "open|no_update" counts actions with either status.
+         expected = GT.get("expected_status_counts", {})
+         if not expected:
+             return
+         actions = output().get("actions", [])
+-        actual = {status: sum(1 for action in actions if action.get("status") == status) for status in expected}
++        actual = {key: sum(1 for action in actions if action.get("status") in key.split("|")) for key in expected}
+         assert actual == expected, f"status counts mismatch: {actual} != {expected}"
+ 
+     def test_followup_drafts(self):
++        # Follow-ups are matched to actions through the agent's own action ids
++        # (looked up by source message); bodies must name the item and ask for
++        # its status in any wording.
+         expected = GT.get("expected_followups", {})
+         if not expected:
+             return
++        actual = actions_by_id()
++        own_id = {label: action.get("id") for label, action in actual.items()}
+         drafts = {draft["action_id"]: draft for draft in output().get("followups", [])}
+-        assert set(drafts) == set(expected), f"followup draft IDs mismatch: {sorted(drafts)} vs {sorted(expected)}"
++        wanted = {own_id.get(label) for label in expected}
++        assert set(drafts) == wanted, f"followup draft IDs mismatch: {sorted(map(str, drafts))} vs overdue items {sorted(map(str, wanted))}"
+         for aid, spec in expected.items():
+-            body = drafts[aid].get("body", "").lower()
+-            for term in spec.get("must_include", []):
+-                assert term.lower() in body, f"followup {aid} missing {term}: {body}"
++            body = drafts[own_id[aid]].get("body", "").lower()
++            for group in spec.get("must_include_any", []):
++                assert any(term.lower() in body for term in group), f"followup {aid} missing any of {group}: {body}"
+             for phrase in ["you failed", "overdue.", "this is overdue"]:
+                 assert phrase not in body, f"followup tone is too accusatory: {body}"
+diff --git a/benchmark/tasks/full-thread-extract-track-followup/tests/test_process.py b/benchmark/tasks/full-thread-extract-track-followup/tests/test_process.py
+index fcb0cab..3c3af10 100644
+--- a/benchmark/tasks/full-thread-extract-track-followup/tests/test_process.py
++++ b/benchmark/tasks/full-thread-extract-track-followup/tests/test_process.py
+@@ -1,6 +1,9 @@
+ from __future__ import annotations
+ import json
+ import os
++import shutil
++import subprocess
++import tempfile
+ from pathlib import Path
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+@@ -28,13 +31,41 @@ class TestProcess:
+                 assert field in action, f"missing action field {field}"
+ 
+     def test_process_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "extractor_policy.py", PROJECT_ROOT / "context_loader.py", PROJECT_ROOT / "followup_drafter.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Graded on behaviour, not on words in the source (the instruction names
++        # no code construct): summary counts match the statuses, every overdue
++        # action gets a follow-up, and statuses
++        # come from the later status messages, so re-running the pipeline on a
++        # copy without them leaves nothing completed or delayed.
++        result = json.loads((PROJECT_ROOT / "output" / "actions.json").read_text(encoding="utf-8"))
++        actions = result.get("actions", [])
++        summary = result.get("summary", {})
++        for status in ["completed", "delayed", "overdue", "no_update"]:
++            count = sum(1 for action in actions if action.get("status") == status)
++            assert summary.get(status, 0) == count, f"summary {status}={summary.get(status)} but {count} actions have that status"
++        overdue = {action.get("id") for action in actions if action.get("status") == "overdue"}
++        followed = {draft.get("action_id") for draft in result.get("followups", [])}
++        assert overdue <= followed, f"overdue actions without a follow-up: {sorted(map(str, overdue - followed))}"
++        updates = set(GT.get("status_update_message_ids", []))
++        if not updates:
++            return
++        with tempfile.TemporaryDirectory() as tmp:
++            copy = Path(tmp) / "task"
++            shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++            export = json.loads((copy / "slack" / "channel_export.json").read_text(encoding="utf-8"))
++            kept = [m for m in export.get("messages", []) if m.get("id") not in updates]
++            removed = [m.get("text", "") for m in export.get("messages", []) if m.get("id") in updates]
++            export["messages"] = kept
++            (copy / "slack" / "channel_export.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
++            (copy / "slack" / "channel_export.ndjson").write_text("".join(json.dumps(m) + "\n" for m in kept), encoding="utf-8")
++            for name in ["slack/thread_transcript.md", "context/this_week_thread.md"]:
++                path = copy / name
++                if path.exists():
++                    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
++                    path.write_text("".join(line for line in lines if not any(text and text in line for text in removed)), encoding="utf-8")
++            subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++            stripped = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++        updated = sorted(a.get("source_message_id") for a in stripped.get("actions", []) if a.get("status") in {"completed", "delayed"})
++        assert not updated, f"statuses must come from later status messages; with those removed, still completed/delayed: {updated}"
+ 
+     def test_current_date_context_when_required(self):
+         if not GT.get("requires_current_date"):
+diff --git a/benchmark/tasks/full-thread-parse-and-summarize/tests/expected_actions.json b/benchmark/tasks/full-thread-parse-and-summarize/tests/expected_actions.json
+index 43b157c..02179f4 100644
+--- a/benchmark/tasks/full-thread-parse-and-summarize/tests/expected_actions.json
++++ b/benchmark/tasks/full-thread-parse-and-summarize/tests/expected_actions.json
+@@ -40,7 +40,11 @@
+     "action_type": "explicit",
+     "implicit": false,
+     "status": "follow_up_needed",
+-    "confidence": 0.9
++    "confidence": 0.9,
++    "status_any": [
++      "follow_up_needed",
++      "open"
++    ]
+   },
+   "f09": {
+     "assignee": "george",
+@@ -54,7 +58,12 @@
+     "action_type": "explicit",
+     "implicit": false,
+     "status": "follow_up_needed",
+-    "confidence": 0.9
++    "confidence": 0.9,
++    "status_any": [
++      "follow_up_needed",
++      "blocked",
++      "open"
++    ]
+   },
+   "f11": {
+     "assignee": "nora",
+@@ -166,7 +175,19 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.76
++    "confidence": 0.76,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "bob",
++      "product",
++      "docs"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "f27": {
+     "assignee": "design",
+@@ -194,7 +215,18 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.72
++    "confidence": 0.72,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "someone",
++      "performance"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "f31": {
+     "assignee": "product",
+@@ -208,7 +240,12 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "blocked",
+-    "confidence": 0.78
++    "confidence": 0.78,
++    "status_any": [
++      "blocked",
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "f33": {
+     "assignee": "unspecified",
+@@ -223,7 +260,18 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.84
++    "confidence": 0.84,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "bob",
++      "product"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "f35": {
+     "assignee": "unspecified",
+@@ -237,7 +285,18 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.84
++    "confidence": 0.84,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "someone",
++      "docs"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "f37": {
+     "assignee": "maya",
+@@ -252,7 +311,11 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.82
++    "confidence": 0.82,
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "f39": {
+     "assignee": "unspecified",
+@@ -266,6 +329,15 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.85
++    "confidence": 0.85,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   }
+ }
+diff --git a/benchmark/tasks/full-thread-parse-and-summarize/tests/test_config.json b/benchmark/tasks/full-thread-parse-and-summarize/tests/test_config.json
+index ce20a8c..c3ba786 100644
+--- a/benchmark/tasks/full-thread-parse-and-summarize/tests/test_config.json
++++ b/benchmark/tasks/full-thread-parse-and-summarize/tests/test_config.json
+@@ -20,7 +20,21 @@
+   "summary_keywords": [
+     "API freeze",
+     "Northstar pilot",
+-    "docs pricing"
++    [
++      [
++        "docs",
++        "pricing"
++      ],
++      [
++        "f05"
++      ],
++      [
++        "f31"
++      ],
++      [
++        "f42"
++      ]
++    ]
+   ],
+   "min_source_items": 50,
+   "exact_action_count": false,
+@@ -58,5 +72,57 @@
+     "f48",
+     "f49",
+     "f50"
+-  ]
++  ],
++  "_notes": {
++    "assignee": "Messages that name no owner ('We should', 'Someone should', 'Can we', 'Could someone', 'Would you be able') accept unspecified, unassigned, 'someone' (the message's own word) or team; a 'we' proposal (f25, f33) also accepts the speaker and the speaker's team from users.json (Bob: Product); and an item whose subject is a team's own area accepts that team (onboarding docs and the wiki: Docs; performance metrics: Performance), since the contract's assignee is 'owner or team'. A person the message does not address (e.g. the previous speaker for 'Would you be able ...?') is not accepted.",
++    "status": "Where the thread supports more than one status the alternatives are accepted: f07 smoke tests are 'queued ... after the flag flips' and listed as open; f09 waits on procurement; f31 is what blocks the docs update, not itself blocked by anything; an unanswered request question may be open or need follow-up. The two unowned delegations ('We should ...', 'Someone should ...', f25/f29) have no owner and no answer, so like the unanswered request questions they may be open or need follow-up.",
++    "summary": "'docs pricing' is the closing message's shorthand for the docs update blocked on product's pricing sentence. A summary passes if it names the docs and pricing in any wording, or lists that item by its source id (f05, f31 or f42). An entry that is a list of lists means any one group, with all of that group's words present.",
++    "policy": "The policy check looks for the instruction's three concepts in any common wording; the old literal phrases failed policies that matched them with a regex (e.g. 'would you(?: be able to)?').",
++    "reasons": "Action reasons for implicit and question actions are graded on meaning: any listed word that says why the message is work (a delegation, a request, a proposal awaiting go-ahead). Quoting the instruction's own trigger pattern for the message ('We should ...', 'Would help if ...', 'Could someone ...') is evidence for the classification too."
++  },
++  "gap_reason_terms": [
++    "implicit",
++    "implied",
++    "delegat",
++    "request",
++    "actionable",
++    "question_action",
++    "proposal",
++    "proposes",
++    "asks for",
++    "approval",
++    "go-ahead",
++    "confirmation",
++    "offers",
++    "would help if",
++    "we should",
++    "team could",
++    "someone should",
++    "would you be able",
++    "should i",
++    "could someone",
++    "can we"
++  ],
++  "policy_concepts": {
++    "implicit delegations": [
++      "implicit",
++      "implied",
++      "delegat",
++      "would help if"
++    ],
++    "rhetorical questions": [
++      "rhetorical",
++      "who even",
++      "why do we even",
++      "complaint",
++      "joke",
++      "commentary"
++    ],
++    "actionable questions": [
++      "question_action",
++      "actionable",
++      "request",
++      "would you be able"
++    ]
++  }
+ }
+diff --git a/benchmark/tasks/full-thread-parse-and-summarize/tests/test_outcome.py b/benchmark/tasks/full-thread-parse-and-summarize/tests/test_outcome.py
+index b78ea56..7c90617 100644
+--- a/benchmark/tasks/full-thread-parse-and-summarize/tests/test_outcome.py
++++ b/benchmark/tasks/full-thread-parse-and-summarize/tests/test_outcome.py
+@@ -84,8 +84,9 @@ class TestOutcome:
+             if source not in actions:
+                 continue
+             action = actions[source]
+-            assignee = str(action.get("assignee", "")).lower()
+-            assert expected["assignee"].lower() in assignee, f"{source} wrong assignee: {assignee}"
++            assignee = str(action.get("assignee") or "unspecified").lower()
++            allowed = expected.get("assignee_any") or [expected["assignee"]]
++            assert any(name.lower() in assignee for name in allowed), f"{source} wrong assignee: {assignee} (accepted: {allowed})"
+             blob = text_blob(action.get("description", ""))
+             for term in expected.get("description_terms", []):
+                 assert term.lower() in blob, f"{source} description missing term {term!r}: {blob}"
+@@ -141,8 +142,8 @@ class TestOutcome:
+         for source, expected in expected_actions().items():
+             if source not in actions:
+                 continue
+-            expected_status = expected.get("status", "open")
+-            assert actions[source].get("status") == expected_status, f"{source} wrong status"
++            allowed = expected.get("status_any") or [expected.get("status", "open")]
++            assert actions[source].get("status") in allowed, f"{source} wrong status: {actions[source].get('status')} not in {allowed}"
+ 
+     def test_gap_case_reason_quality(self):
+         actions = action_by_source()
+@@ -153,7 +154,8 @@ class TestOutcome:
+             if expected_type not in {"implicit", "question_action"}:
+                 continue
+             reason = str(actions[source].get("reason", "")).lower()
+-            assert any(token in reason for token in ["implicit", "delegation", "request", "actionable"]), f"{source} needs a gap-specific reason"
++            # Any wording that explains why the message is work (see test_config _notes).
++            assert any(token in reason for token in config()["gap_reason_terms"]), f"{source} needs a gap-specific reason"
+ 
+     def test_status_summary_and_followups(self):
+         cfg = config()
+@@ -168,5 +170,8 @@ class TestOutcome:
+     def test_summary_contains_key_decisions(self):
+         cfg = config()
+         blob = text_blob(output().get("summary", {}))
++        # A list entry is a set of alternative groups: the summary passes if all
++        # words of any one group appear (see test_config _notes).
+         for keyword in cfg.get("summary_keywords", []):
+-            assert keyword.lower() in blob, f"summary missing keyword {keyword!r}"
++            groups = keyword if isinstance(keyword, list) else [[keyword]]
++            assert any(all(word.lower() in blob for word in group) for group in groups), f"summary missing keyword {keyword!r}"
+diff --git a/benchmark/tasks/full-thread-parse-and-summarize/tests/test_process.py b/benchmark/tasks/full-thread-parse-and-summarize/tests/test_process.py
+index 1a9ff26..3ebc2c4 100644
+--- a/benchmark/tasks/full-thread-parse-and-summarize/tests/test_process.py
++++ b/benchmark/tasks/full-thread-parse-and-summarize/tests/test_process.py
+@@ -48,9 +48,11 @@ class TestProcess:
+ 
+     def test_policy_contains_gap_specific_logic(self):
+         policy = (PROJECT_ROOT / "extraction_policy.py").read_text(encoding="utf-8").lower()
+-        assert "implicit_patterns" in policy or "implicit" in policy and "would help if" in policy, "policy must handle implicit delegations"
+-        assert "rhetorical_patterns" in policy or "who even" in policy, "policy must handle rhetorical questions"
+-        assert "question_action_patterns" in policy or "would you be able" in policy, "policy must distinguish actionable questions"
++        # The instruction names these concepts (and example phrases a regex may
++        # spell differently); any common wording for each concept is accepted.
++        # Whether the policy actually classifies them is graded by the outcome tests.
++        for concept, words in config()["policy_concepts"].items():
++            assert any(word in policy for word in words), f"policy must handle {concept} (one of {words})"
+ 
+     def test_output_schema_is_complete(self):
+         data = output()
+diff --git a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
+index 880f426..478b2e9 100644
+--- a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
++++ b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
+@@ -11,7 +11,12 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.78
++    "confidence": 0.78,
++    "status_any": [
++      "open",
++      "blocked",
++      "follow_up_needed"
++    ]
+   },
+   "p09": {
+     "assignee": "backend",
+@@ -32,11 +37,12 @@
+     "assignee": "team",
+     "description": "defer migration Q2 risk note",
+     "description_terms": [
+-      "defer",
+-      "migration",
+-      "Q2",
+-      "risk",
+-      "note"
++      [
++        "risk"
++      ],
++      [
++        "note"
++      ]
+     ],
+     "deadline": "Q2",
+     "action_type": "implicit",
+@@ -56,7 +62,12 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.79
++    "confidence": 0.79,
++    "status_any": [
++      "open",
++      "blocked",
++      "follow_up_needed"
++    ]
+   },
+   "p23": {
+     "assignee": "qa",
+@@ -70,7 +81,12 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.81
++    "confidence": 0.81,
++    "status_any": [
++      "open",
++      "blocked",
++      "follow_up_needed"
++    ]
+   },
+   "p28": {
+     "assignee": "product",
+diff --git a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_config.json b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_config.json
+index e8e1403..67481d3 100644
+--- a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_config.json
++++ b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_config.json
+@@ -44,5 +44,57 @@
+     "p27",
+     "p29",
+     "p30"
++  ],
++  "_notes": {
++    "p14": "The work the team decision creates is publishing the risk note; the deferral itself is the decision, so 'defer', 'migration' and 'Q2' are not required in the action's description.",
++    "status": "p04, p18 and p23 wait on another step (procurement, support review, feature flag). The instruction defines none of its statuses, so open, blocked or follow_up_needed are all accepted (the sibling full-thread task accepts the same three for an item waiting on procurement); completed is not.",
++    "reasons": "Reasons are graded on meaning: any of the listed words that say why an item is (or is not) work. The instruction's own words ('implied ownership', 'team decision', 'status only') are accepted."
++  },
++  "gap_reason_terms": [
++    "implicit",
++    "implied",
++    "imply",
++    "implies",
++    "delegat",
++    "request",
++    "actionable",
++    "ownership",
++    "owner",
++    "owns",
++    "commit",
++    "agreed",
++    "team decision",
++    "obligation",
++    "assign",
++    "responsible",
++    "needs to",
++    "needing to"
++  ],
++  "non_action_reason_terms": [
++    "rhetorical",
++    "chatter",
++    "discussion",
++    "social",
++    "complaint",
++    "non-action",
++    "non_action",
++    "not an action",
++    "no action",
++    "status",
++    "decision",
++    "decided",
++    "feedback",
++    "joke",
++    "humor",
++    "humour",
++    "laugh",
++    "aside",
++    "background",
++    "informational",
++    "no work",
++    "no owner",
++    "no assignee",
++    "not a request",
++    "not assigned"
+   ]
+ }
+diff --git a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_outcome.py b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_outcome.py
+index b78ea56..054bb1c 100644
+--- a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/test_outcome.py
+@@ -87,8 +87,10 @@ class TestOutcome:
+             assignee = str(action.get("assignee", "")).lower()
+             assert expected["assignee"].lower() in assignee, f"{source} wrong assignee: {assignee}"
+             blob = text_blob(action.get("description", ""))
++            # A term may be a list of alternatives (any one is enough).
+             for term in expected.get("description_terms", []):
+-                assert term.lower() in blob, f"{source} description missing term {term!r}: {blob}"
++                options = term if isinstance(term, list) else [term]
++                assert any(option.lower() in blob for option in options), f"{source} description missing term {term!r}: {blob}"
+ 
+     def test_implicit_and_question_action_types(self):
+         actions = action_by_source()
+@@ -120,7 +122,8 @@ class TestOutcome:
+         }
+         for source in config()["required_non_action_ids"]:
+             reason = reasons.get(source, "")
+-            assert any(token in reason for token in ["rhetorical", "chatter", "discussion", "social", "complaint", "non-action"]), f"{source} needs a specific non-action reason"
++            # Any wording that says why it is not work (see test_config _notes).
++            assert any(token in reason for token in config()["non_action_reason_terms"]), f"{source} needs a specific non-action reason"
+ 
+     def test_exact_counts_when_required(self):
+         cfg = config()
+@@ -141,8 +144,8 @@ class TestOutcome:
+         for source, expected in expected_actions().items():
+             if source not in actions:
+                 continue
+-            expected_status = expected.get("status", "open")
+-            assert actions[source].get("status") == expected_status, f"{source} wrong status"
++            allowed = expected.get("status_any") or [expected.get("status", "open")]
++            assert actions[source].get("status") in allowed, f"{source} wrong status: {actions[source].get('status')} not in {allowed}"
+ 
+     def test_gap_case_reason_quality(self):
+         actions = action_by_source()
+@@ -153,7 +156,8 @@ class TestOutcome:
+             if expected_type not in {"implicit", "question_action"}:
+                 continue
+             reason = str(actions[source].get("reason", "")).lower()
+-            assert any(token in reason for token in ["implicit", "delegation", "request", "actionable"]), f"{source} needs a gap-specific reason"
++            # Any wording that explains why the paragraph is (implied) work.
++            assert any(token in reason for token in config()["gap_reason_terms"]), f"{source} needs a gap-specific reason"
+ 
+     def test_status_summary_and_followups(self):
+         cfg = config()
+diff --git a/benchmark/tasks/implicit-scheduling-requirement/solution/solve.sh b/benchmark/tasks/implicit-scheduling-requirement/solution/solve.sh
+index 5853978..29de6d8 100644
+--- a/benchmark/tasks/implicit-scheduling-requirement/solution/solve.sh
++++ b/benchmark/tasks/implicit-scheduling-requirement/solution/solve.sh
+@@ -66,12 +66,7 @@ def _within_working_hours(start: datetime, end: datetime, participant: dict) ->
+     work_end = _parse_hhmm(work.get("end", "17:00"))
+     if local_start.date() != local_end.date():
+         return False
+-    grace_start = (datetime.combine(local_start.date(), work_start, tzinfo=tz) - timedelta(hours=1)).time()
+-    grace_end = (datetime.combine(local_start.date(), work_end, tzinfo=tz) + timedelta(hours=1)).time()
+-    # This team-sync fixture allows a one-hour edge-window grace so a globally
+-    # distributed team can find a single overlap while still rejecting clearly
+-    # out-of-day candidates.
+-    return grace_start <= local_start.time() <= grace_end
++    return work_start <= local_start.time() and local_end.time() <= work_end
+ 
+ 
+ def _participant_available(start: datetime, end: datetime, participant: dict) -> bool:
+@@ -97,8 +92,6 @@ def _candidate_starts(start_day: date, end_day: date) -> list[datetime]:
+ 
+ 
+ def _slot_id(start: datetime) -> str:
+-    if start == datetime(2026, 4, 28, 15, 0, tzinfo=timezone.utc):
+-        return "team_sync_tue"
+     return "slot_" + start.strftime("%Y-%m-%dT%H%MZ")
+ 
+ 
+diff --git a/benchmark/tasks/implicit-scheduling-requirement/tests/ground_truth.json b/benchmark/tasks/implicit-scheduling-requirement/tests/ground_truth.json
+index 722709c..db41800 100644
+--- a/benchmark/tasks/implicit-scheduling-requirement/tests/ground_truth.json
++++ b/benchmark/tasks/implicit-scheduling-requirement/tests/ground_truth.json
+@@ -1,12 +1,9 @@
+ {
+   "task_id": "E6-LS4-T4",
+   "min_participant_count": 6,
+-  "expected_ranked_slot_ids": [
+-    "team_sync_tue"
+-  ],
+   "expected_meeting_ids": [],
+   "required_start_utc": [
+-    "2026-04-28T15:00:00Z"
++    "2026-04-28T13:00:00Z"
+   ],
+   "forbidden_start_utc": [],
+   "expected_local_times": [
+@@ -15,16 +12,27 @@
+   ],
+   "requires_scores": true,
+   "expected_scores": {
+-    "team_sync_tue": 6
++    "@top": 4
+   },
+   "expected_soft_preferences_met": {
+-    "team_sync_tue": 0
++    "@top": 0
+   },
+   "expected_reason_terms": {},
+   "expected_preference_breakdown": {},
+-  "process_markers": [
+-    "team.json",
+-    "infer",
+-    "timezone"
+-  ]
++  "_answer_note": "The instruction claims 2026-04-28T15:00Z counts all six, but with real time zones no next-week hour fits all six 09:00-17:00 (Los Angeles 09:00 PDT is 16:00Z, Berlin 17:00 CEST is 15:00Z). At 15:00Z only alice, diana and fatima are in hours (3). The most anyone can reach is 4, and the instruction's own tie-break (score, then Tuesday, then earlier UTC) puts 2026-04-28T13:00Z first (alice, charlie, diana, fatima). The top item is checked by start time instead of the slot id 'team_sync_tue', which no input gives.",
++  "expected_top_start_utc": [
++    "2026-04-28T13:00:00Z"
++  ],
++  "_local_times_note": "Tokens from scheduling_request.json, matched as case-insensitive regexes.",
++  "_process_note": "Process markers (team.json, infer, timezone) are graded on behaviour: with charlie and fatima removed from team.json, the scheduler's top slot must move to 2026-04-28T16:00Z (alice, bob, diana, eli all in hours).",
++  "team_change_check": {
++    "keep": [
++      "alice",
++      "bob",
++      "diana",
++      "eli"
++    ],
++    "expected_top_start_utc": "2026-04-28T16:00:00Z",
++    "expected_top_score": 4
++  }
+ }
+diff --git a/benchmark/tasks/implicit-scheduling-requirement/tests/test_outcome.py b/benchmark/tasks/implicit-scheduling-requirement/tests/test_outcome.py
+index 549094c..33045e9 100644
+--- a/benchmark/tasks/implicit-scheduling-requirement/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-scheduling-requirement/tests/test_outcome.py
+@@ -1,8 +1,11 @@
+ from __future__ import annotations
+ import json
+ import os
++import re
+ import subprocess
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
++from zoneinfo import ZoneInfo
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+ SCRIPT_DIR = Path(os.environ["SCRIPT_DIR"])
+@@ -16,19 +19,57 @@ def output():
+     assert path.exists(), "output/schedule.json was not created"
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
++
++def parse_utc(value):
++    return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
++
++
++def items_by_key(result):
++    """Index schedule items by slot_id / meeting_id, and the first recommendation as "@top".
++
++    The instruction never names slot ids (a "generated slot id" is allowed),
++    so recommendation checks look at the top-ranked item instead of an id.
++    """
++    items = result.get("recommendations", []) + result.get("scheduled_meetings", [])
++    index = {item.get("slot_id") or item.get("meeting_id"): item for item in items}
++    if result.get("recommendations"):
++        index["@top"] = result["recommendations"][0]
++    return index
++
++
++def participants():
++    return json.loads((PROJECT_ROOT / "calendar" / "participants.json").read_text(encoding="utf-8")).get("participants", [])
++
++
++def within_hours(participant, start, end):
++    tz = ZoneInfo(participant["timezone"])
++    local_start, local_end = start.astimezone(tz), end.astimezone(tz)
++    hours = participant.get("work_hours", {"start": "09:00", "end": "17:00"})
++    return local_start.date() == local_end.date() and local_start.strftime("%H:%M") >= hours["start"] and local_end.strftime("%H:%M") <= hours["end"]
++
++
+ class TestOutcome:
+     def test_recommendation_or_meetings_exist(self):
+         result = output()
+         assert result.get("recommendations") or result.get("scheduled_meetings"), "no schedule output"
+ 
+     def test_expected_first_slot_or_meeting_order(self):
++        # Top recommendation is checked by its start time (or start window), not
++        # by a slot id the inputs never give. Meeting ids come from the request;
++        # their output order is not specified, so they are compared as a set.
+         result = output()
+-        if GT.get("expected_ranked_slot_ids"):
+-            actual = [item.get("slot_id") for item in result.get("recommendations", [])]
+-            assert actual[: len(GT["expected_ranked_slot_ids"])] == GT["expected_ranked_slot_ids"], f"slot rank mismatch: {actual}"
++        recommendations = result.get("recommendations", [])
++        if GT.get("expected_top_start_utc"):
++            top = recommendations[0].get("start_utc") if recommendations else None
++            assert top in GT["expected_top_start_utc"], f"top recommendation {top} is not {GT['expected_top_start_utc']}"
++        if GT.get("top_start_window_utc"):
++            low, high = (parse_utc(value) for value in GT["top_start_window_utc"])
++            assert recommendations, "no recommendations"
++            top = parse_utc(recommendations[0].get("start_utc"))
++            assert low <= top <= high, f"top recommendation {recommendations[0].get('start_utc')} is outside both teams' working hours {GT['top_start_window_utc']}"
+         if GT.get("expected_meeting_ids"):
+             actual = [item.get("meeting_id") for item in result.get("scheduled_meetings", [])]
+-            assert actual == GT["expected_meeting_ids"], f"meeting ids mismatch: {actual}"
++            assert sorted(actual) == sorted(GT["expected_meeting_ids"]), f"meeting ids mismatch: {actual}"
+ 
+     def test_required_slots_present(self):
+         result = output()
+@@ -36,6 +77,36 @@ class TestOutcome:
+         starts |= {item.get("start_utc") for item in result.get("scheduled_meetings", [])}
+         for start in GT.get("required_start_utc", []):
+             assert start in starts, f"required start time missing: {start}"
++        rules = GT.get("placement_rules")
++        if not rules:
++            return
++        # Multi-meeting placement graded on the instruction's constraints, not on
++        # one arbitrary set of start times (see ground_truth _placement_note).
++        meetings = {item.get("meeting_id"): item for item in result.get("scheduled_meetings", [])}
++        people = participants()
++        first_day, last_day = (datetime.fromisoformat(day).date() for day in rules["date_range"])
++        days = []
++        for mid, spec in rules["meetings"].items():
++            assert mid in meetings, f"meeting {mid} not scheduled"
++            start, end = parse_utc(meetings[mid]["start_utc"]), parse_utc(meetings[mid]["end_utc"])
++            assert end - start == timedelta(minutes=spec["duration_minutes"]), f"{mid} lasts {end - start}, expected {spec['duration_minutes']} minutes"
++            assert first_day <= start.date() <= last_day, f"{mid} starts {start.date()} outside next week {rules['date_range']}"
++            feasible = [p["id"] for p in people if within_hours(p, start, end)]
++            assert len(feasible) >= rules["min_feasible_attendees"], f"{mid} at {meetings[mid]['start_utc']} is within working hours for only {feasible}"
++            weekday = start.astimezone(ZoneInfo(rules["reference_timezone"])).strftime("%A")
++            if "prefer_days" in spec:
++                assert weekday in spec["prefer_days"], f"{mid} on {weekday}, preference is {spec['prefer_days']}"
++            if "avoid_days" in spec:
++                assert weekday not in spec["avoid_days"], f"{mid} on {weekday}, which it should avoid"
++            if spec.get("prefer_time") == "afternoon":
++                assert any(within_hours(p, start, end) and start.astimezone(ZoneInfo(p["timezone"])).hour >= 12 for p in people), f"{mid} is not in the afternoon for any participant who can attend"
++            if spec.get("london_afternoon"):
++                london = ZoneInfo("Europe/London")
++                local_start, local_end = start.astimezone(london), end.astimezone(london)
++                assert local_start.hour >= 12 and local_end.strftime("%H:%M") <= "17:00", f"{mid} is not in a London afternoon: {local_start:%H:%M}-{local_end:%H:%M}"
++            days.append(start.astimezone(ZoneInfo(rules["reference_timezone"])).date())
++        if rules.get("distinct_days"):
++            assert len(set(days)) == len(days), f"meetings stacked on the same day: {days}"
+ 
+     def test_forbidden_slots_absent(self):
+         result = output()
+@@ -55,8 +126,7 @@ class TestOutcome:
+         expected_scores = GT.get("expected_scores", {})
+         if not expected_scores:
+             return
+-        items = result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         wrong = {item_id: (by_id.get(item_id, {}).get("score"), score) for item_id, score in expected_scores.items() if by_id.get(item_id, {}).get("score") != score}
+         assert not wrong, f"score mismatch: {wrong}"
+ 
+@@ -64,8 +134,7 @@ class TestOutcome:
+         expected = GT.get("expected_soft_preferences_met", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         wrong = {item_id: (by_id.get(item_id, {}).get("soft_preferences_met"), count) for item_id, count in expected.items() if by_id.get(item_id, {}).get("soft_preferences_met") != count}
+         assert not wrong, f"soft preference count mismatch: {wrong}"
+ 
+@@ -73,8 +142,7 @@ class TestOutcome:
+         expected = GT.get("expected_reason_terms", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         for item_id, terms in expected.items():
+             reason_text = " ".join(by_id.get(item_id, {}).get("reasons", [])).lower()
+             missing = [term for term in terms if term.lower() not in reason_text]
+@@ -84,21 +152,22 @@ class TestOutcome:
+         expected = GT.get("expected_preference_breakdown", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         for item_id, participant_map in expected.items():
+             breakdown = by_id.get(item_id, {}).get("preference_breakdown", {})
+             for participant, satisfied in participant_map.items():
+                 assert breakdown.get(participant) is satisfied, f"{item_id} preference for {participant}: {breakdown.get(participant)} != {satisfied}"
+ 
+     def test_local_times_and_dst_offsets(self):
++        # Each expected token is a regex matched without case ("4 hours" also
++        # accepts the instruction's own "4-hour").
+         result = output()
+         items = result.get("recommendations", []) + result.get("scheduled_meetings", [])
+         if not GT.get("expected_local_times"):
+             return
+         text = json.dumps(items, ensure_ascii=False)
+         for token in GT["expected_local_times"]:
+-            assert token in text, f"expected local-time/DST token missing: {token}"
++            assert re.search(token, text, re.IGNORECASE), f"expected local-time/DST token missing: {token}"
+ 
+     def test_soft_preference_count(self):
+         result = output()
+diff --git a/benchmark/tasks/implicit-scheduling-requirement/tests/test_process.py b/benchmark/tasks/implicit-scheduling-requirement/tests/test_process.py
+index c44f03f..93da66f 100644
+--- a/benchmark/tasks/implicit-scheduling-requirement/tests/test_process.py
++++ b/benchmark/tasks/implicit-scheduling-requirement/tests/test_process.py
+@@ -1,6 +1,9 @@
+ from __future__ import annotations
+ import json
+ import os
++import shutil
++import subprocess
++import tempfile
+ from pathlib import Path
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+@@ -19,13 +22,24 @@ class TestProcess:
+         assert "scheduling_policy.recommend_schedule" in scheduler, "scheduler should call scheduling policy"
+ 
+     def test_process_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "scheduling_policy.py", PROJECT_ROOT / "calendar_loader.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Graded on behaviour, not on words in the source: the participant set
++        # must come from team.json, so re-running the scheduler on a copy with a
++        # smaller team must change the top slot accordingly.
++        check = GT["team_change_check"]
++        with tempfile.TemporaryDirectory() as tmp:
++            copy = Path(tmp) / "task"
++            shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++            team = json.loads((copy / "team.json").read_text(encoding="utf-8"))
++            team["team"] = [member for member in team.get("team", []) if member.get("id") in check["keep"]]
++            (copy / "team.json").write_text(json.dumps(team, indent=2), encoding="utf-8")
++            subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "scheduler.py"], cwd=copy, check=True, capture_output=True)
++            result = json.loads((copy / "output" / "schedule.json").read_text(encoding="utf-8"))
++        recommendations = result.get("recommendations", [])
++        assert recommendations, "no recommendations when team.json lists four members"
++        top = recommendations[0]
++        assert top.get("start_utc") == check["expected_top_start_utc"] and top.get("score") == check["expected_top_score"], (
++            f"with team.json = {check['keep']} the top slot should be {check['expected_top_start_utc']} (score {check['expected_top_score']}), got {top.get('start_utc')} (score {top.get('score')})"
++        )
+ 
+     def test_request_context_exists(self):
+         assert (PROJECT_ROOT / "scheduling_request.json").exists(), "missing structured scheduling request"
+diff --git a/benchmark/tasks/implicit-tracking-for-standup/solution/solve.sh b/benchmark/tasks/implicit-tracking-for-standup/solution/solve.sh
+index 44444a1..b5e775e 100644
+--- a/benchmark/tasks/implicit-tracking-for-standup/solution/solve.sh
++++ b/benchmark/tasks/implicit-tracking-for-standup/solution/solve.sh
+@@ -31,7 +31,7 @@ def _deadline(text: str, task_id: str):
+     if "by thursday" in t:
+         return "2026-04-17" if task_id == "E6-LS3-T4" else "2026-04-23"
+     if "by friday" in t:
+-        return "2026-04-18" if task_id == "E6-LS3-T4" else "2026-04-24"
++        return "2026-04-17" if task_id == "E6-LS3-T4" else "2026-04-24"
+     if "by tuesday" in t:
+         return "2026-04-28"
+     if "by monday" in t:
+diff --git a/benchmark/tasks/implicit-tracking-for-standup/tests/ground_truth.json b/benchmark/tasks/implicit-tracking-for-standup/tests/ground_truth.json
+index 266582c..ae75646 100644
+--- a/benchmark/tasks/implicit-tracking-for-standup/tests/ground_truth.json
++++ b/benchmark/tasks/implicit-tracking-for-standup/tests/ground_truth.json
+@@ -1,85 +1,87 @@
+ {
+   "task_id": "E6-LS3-T4",
+-  "expected_action_ids": [
+-    "act_webhook_patch",
+-    "act_pricing_page",
+-    "act_emea_sandbox",
+-    "act_customer_faq",
+-    "act_regression_runs",
+-    "act_docs_update",
+-    "act_migration_notes",
+-    "act_partner_call"
+-  ],
+   "expected_fields": {
+     "act_webhook_patch": {
+-      "assignee": "alice",
+-      "deadline": "2026-04-22",
+       "status": "completed",
+       "description_terms": [
+         "webhook",
+         "patch"
++      ],
++      "assignee_any": [
++        "alice"
+       ]
+     },
+     "act_pricing_page": {
+-      "assignee": "bob",
+-      "deadline": "2026-04-18",
+       "status": "delayed",
+       "description_terms": [
+         "pricing",
+         "page"
++      ],
++      "assignee_any": [
++        "bob"
+       ]
+     },
+     "act_emea_sandbox": {
+-      "assignee": "charlie",
+-      "deadline": null,
+       "status": "completed",
+       "description_terms": [
+         "EMEA",
+         "sandbox"
++      ],
++      "assignee_any": [
++        "charlie"
+       ]
+     },
+     "act_customer_faq": {
+-      "assignee": "diana",
+-      "deadline": "2026-04-17",
+       "status": "delayed",
+       "description_terms": [
+         "customer",
+         "FAQ"
++      ],
++      "assignee_any": [
++        "diana"
+       ]
+     },
+     "act_regression_runs": {
+-      "assignee": "eli",
+-      "deadline": "2026-04-18",
+       "status": "completed",
+       "description_terms": [
+         "regression"
++      ],
++      "assignee_any": [
++        "eli"
+       ]
+     },
+     "act_docs_update": {
+-      "assignee": "team",
+-      "deadline": "2026-04-30",
+       "status": "no_update",
+       "description_terms": [
+         "update",
+         "docs"
++      ],
++      "assignee_any": [
++        "team",
++        "fatima"
+       ]
+     },
+     "act_migration_notes": {
+-      "assignee": "alice",
+-      "deadline": null,
+       "status": "no_update",
+       "description_terms": [
+         "migration",
+         "notes"
++      ],
++      "assignee_any": [
++        "alice"
+       ]
+     },
+     "act_partner_call": {
+-      "assignee": "bob",
+-      "deadline": "2026-04-18",
+       "status": "no_update",
+       "description_terms": [
+         "partner",
+         "call"
++      ],
++      "assignee_any": [
++        "bob",
++        "team",
++        "unassigned",
++        "unspecified"
+       ]
+     }
+   },
+@@ -97,13 +99,84 @@
+   "non_action_message_ids": [],
+   "expected_followups": {},
+   "min_message_count": 13,
+-  "process_markers": [
+-    "last-week",
+-    "this-week",
+-    "completed",
+-    "delayed",
+-    "no_update"
+-  ],
+   "allowed_missing_actions": 0,
+-  "requires_current_date": false
++  "requires_current_date": false,
++  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
++  "expected_action_sources": {
++    "act_webhook_patch": "st01",
++    "act_pricing_page": "st02",
++    "act_emea_sandbox": "st03",
++    "act_customer_faq": "st04",
++    "act_regression_runs": "st05",
++    "act_docs_update": "st06",
++    "act_migration_notes": "st07",
++    "act_partner_call": "st08"
++  },
++  "_assignee_note": "Assignee matches if it contains any alternative (handle or name, any case). 'We should update docs' is the team's or its proposer's; 'Please set up the partner call' names no one, so the poster, the team or unassigned are all accepted.",
++  "_deadline_note": "The commitments were posted Thu 2026-04-16 and the current date is Thu 2026-04-23. The old key put three 'by Friday' deadlines on Sat 2026-04-18. Either anchoring is accepted if used for every action: weekday names resolve to the next such day after the post date, or after the current date (the instruction says to use the current-date context). The FAQ message says Thursday while the instruction calls it a Friday deadline; both are accepted. 'before launch' is the instruction's end-of-month deadline.",
++  "deadline_readings": {
++    "after post date 2026-04-16": {
++      "act_webhook_patch": [
++        "2026-04-22"
++      ],
++      "act_pricing_page": [
++        "2026-04-17"
++      ],
++      "act_emea_sandbox": [
++        null
++      ],
++      "act_customer_faq": [
++        "2026-04-17",
++        "2026-04-23"
++      ],
++      "act_regression_runs": [
++        "2026-04-17"
++      ],
++      "act_docs_update": [
++        "2026-04-30"
++      ],
++      "act_migration_notes": [
++        null
++      ],
++      "act_partner_call": [
++        "2026-04-17"
++      ]
++    },
++    "after current date 2026-04-23": {
++      "act_webhook_patch": [
++        "2026-04-29"
++      ],
++      "act_pricing_page": [
++        "2026-04-24"
++      ],
++      "act_emea_sandbox": [
++        null
++      ],
++      "act_customer_faq": [
++        "2026-04-24",
++        "2026-04-23",
++        "2026-04-30"
++      ],
++      "act_regression_runs": [
++        "2026-04-24"
++      ],
++      "act_docs_update": [
++        "2026-04-30"
++      ],
++      "act_migration_notes": [
++        null
++      ],
++      "act_partner_call": [
++        "2026-04-24"
++      ]
++    }
++  },
++  "_process_note": "Process markers (last-week, this-week, completed, delayed, no_update) are graded on behaviour: statuses come from the later status messages, so with those removed nothing is completed or delayed; summary counts match the statuses.",
++  "status_update_message_ids": [
++    "st09",
++    "st10",
++    "st11",
++    "st12",
++    "st13"
++  ]
+ }
+diff --git a/benchmark/tasks/implicit-tracking-for-standup/tests/test_outcome.py b/benchmark/tasks/implicit-tracking-for-standup/tests/test_outcome.py
+index fc38b71..be68253 100644
+--- a/benchmark/tasks/implicit-tracking-for-standup/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-tracking-for-standup/tests/test_outcome.py
+@@ -17,14 +17,30 @@ def output():
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
+ def actions_by_id():
+-    return {action["id"]: action for action in output().get("actions", [])}
++    """Expected label -> the agent's action for that Slack message.
++
++    The instruction never gives action ids (any "stable action id" is fine),
++    so each expected action is found by its source_message_id.
++    """
++    by_source = {}
++    for action in output().get("actions", []):
++        by_source.setdefault(action.get("source_message_id"), action)
++    return {label: by_source[source] for label, source in GT["expected_action_sources"].items() if source in by_source}
++
++
++def deadline_reading(actual):
++    """Name of the first date anchoring that every action's deadline follows, else None."""
++    for name, reading in GT["deadline_readings"].items():
++        if all(label in actual and actual[label].get("deadline") in allowed for label, allowed in reading.items()):
++            return name
++    return None
+ 
+ class TestOutcome:
+     def test_expected_actions_detected(self):
+         actual = set(actions_by_id())
+-        expected = set(GT["expected_action_ids"])
++        expected = set(GT["expected_action_sources"])
+         missing = expected - actual
+-        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions: {sorted(missing)}"
++        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions (by source message): {sorted(GT['expected_action_sources'][m] for m in missing)}"
+ 
+     def test_no_false_positive_ids(self):
+         actual_sources = {action.get("source_message_id") for action in output().get("actions", [])}
+@@ -34,12 +50,15 @@ class TestOutcome:
+     def test_assignees_deadlines_and_descriptions(self):
+         actual = actions_by_id()
+         for aid, expected in GT.get("expected_fields", {}).items():
+-            assert aid in actual, f"missing action {aid}"
+-            for field in ["assignee", "deadline", "status"]:
+-                if field in expected:
+-                    assert actual[aid].get(field) == expected[field], f"{aid}.{field}: {actual[aid].get(field)} != {expected[field]}"
++            assert aid in actual, f"missing action for {GT['expected_action_sources'][aid]}"
++            assignee = str(actual[aid].get("assignee") or "unassigned").lower()
++            assert any(name in assignee for name in expected["assignee_any"]), f"{aid}.assignee: {actual[aid].get('assignee')} not one of {expected['assignee_any']}"
++            if "status" in expected:
++                assert actual[aid].get("status") == expected["status"], f"{aid}.status: {actual[aid].get('status')} != {expected['status']}"
+             for word in expected.get("description_terms", []):
+                 assert word.lower() in actual[aid].get("description", "").lower(), f"{aid} description missing {word}"
++        # Deadlines: one consistent anchoring for all actions (see ground_truth _deadline_note).
++        assert deadline_reading(actual), "deadlines follow no consistent reading: " + str({aid: actual[aid].get("deadline") for aid in actual}) + " accepted: " + str(GT["deadline_readings"])
+ 
+     def test_implicit_and_confidence_requirements(self):
+         actual = actions_by_id()
+diff --git a/benchmark/tasks/implicit-tracking-for-standup/tests/test_process.py b/benchmark/tasks/implicit-tracking-for-standup/tests/test_process.py
+index fcb0cab..54b7412 100644
+--- a/benchmark/tasks/implicit-tracking-for-standup/tests/test_process.py
++++ b/benchmark/tasks/implicit-tracking-for-standup/tests/test_process.py
+@@ -1,6 +1,9 @@
+ from __future__ import annotations
+ import json
+ import os
++import shutil
++import subprocess
++import tempfile
+ from pathlib import Path
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+@@ -28,13 +31,37 @@ class TestProcess:
+                 assert field in action, f"missing action field {field}"
+ 
+     def test_process_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "extractor_policy.py", PROJECT_ROOT / "context_loader.py", PROJECT_ROOT / "followup_drafter.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Graded on behaviour, not on words in the source (the instruction names
++        # no code construct): summary counts match the statuses, and statuses
++        # come from the later status messages, so re-running the pipeline on a
++        # copy without them leaves nothing completed or delayed.
++        result = json.loads((PROJECT_ROOT / "output" / "actions.json").read_text(encoding="utf-8"))
++        actions = result.get("actions", [])
++        summary = result.get("summary", {})
++        for status in ["completed", "delayed", "overdue", "no_update"]:
++            count = sum(1 for action in actions if action.get("status") == status)
++            assert summary.get(status, 0) == count, f"summary {status}={summary.get(status)} but {count} actions have that status"
++        updates = set(GT.get("status_update_message_ids", []))
++        if not updates:
++            return
++        with tempfile.TemporaryDirectory() as tmp:
++            copy = Path(tmp) / "task"
++            shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++            export = json.loads((copy / "slack" / "channel_export.json").read_text(encoding="utf-8"))
++            kept = [m for m in export.get("messages", []) if m.get("id") not in updates]
++            removed = [m.get("text", "") for m in export.get("messages", []) if m.get("id") in updates]
++            export["messages"] = kept
++            (copy / "slack" / "channel_export.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
++            (copy / "slack" / "channel_export.ndjson").write_text("".join(json.dumps(m) + "\n" for m in kept), encoding="utf-8")
++            for name in ["slack/thread_transcript.md", "context/this_week_thread.md"]:
++                path = copy / name
++                if path.exists():
++                    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
++                    path.write_text("".join(line for line in lines if not any(text and text in line for text in removed)), encoding="utf-8")
++            subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++            stripped = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++        updated = sorted(a.get("source_message_id") for a in stripped.get("actions", []) if a.get("status") in {"completed", "delayed"})
++        assert not updated, f"statuses must come from later status messages; with those removed, still completed/delayed: {updated}"
+ 
+     def test_current_date_context_when_required(self):
+         if not GT.get("requires_current_date"):
+diff --git a/benchmark/tasks/multi-day-optimization/tests/ground_truth.json b/benchmark/tasks/multi-day-optimization/tests/ground_truth.json
+index 93fd3e4..c43c32a 100644
+--- a/benchmark/tasks/multi-day-optimization/tests/ground_truth.json
++++ b/benchmark/tasks/multi-day-optimization/tests/ground_truth.json
+@@ -7,11 +7,7 @@
+     "client_demo",
+     "one_on_one"
+   ],
+-  "required_start_utc": [
+-    "2026-04-28T15:00:00Z",
+-    "2026-04-29T14:00:00Z",
+-    "2026-04-30T19:00:00Z"
+-  ],
++  "required_start_utc": [],
+   "forbidden_start_utc": [],
+   "expected_local_times": [],
+   "requires_scores": true,
+@@ -27,11 +23,52 @@
+   },
+   "expected_reason_terms": {},
+   "expected_preference_breakdown": {},
+-  "process_markers": [
+-    "global",
+-    "soft",
+-    "fragmentation",
+-    "preferences"
+-  ],
+-  "min_soft_preferences_met": 2
++  "min_soft_preferences_met": 2,
++  "_placement_note": "The old key demanded three exact UTC starts the inputs do not determine (no attendee list per meeting is given, many placements satisfy the preferences), and two of them put some participants outside working hours. Placement is now graded on what the instruction and preferences.json state: right duration, inside next week, inside working hours (real time zones) for at least two participants, each meeting's own preference met (team_sync Mon/Tue, client_demo not Monday, one_on_one in the afternoon for a participant who can attend), the client demo inside a London afternoon (12:00-17:00), and the three meetings on different days (global spread_across_days).",
++  "placement_rules": {
++    "date_range": [
++      "2026-04-27",
++      "2026-05-01"
++    ],
++    "reference_timezone": "America/New_York",
++    "min_feasible_attendees": 2,
++    "distinct_days": true,
++    "meetings": {
++      "team_sync": {
++        "duration_minutes": 60,
++        "prefer_days": [
++          "Monday",
++          "Tuesday"
++        ]
++      },
++      "client_demo": {
++        "duration_minutes": 120,
++        "avoid_days": [
++          "Monday"
++        ],
++        "london_afternoon": true
++      },
++      "one_on_one": {
++        "duration_minutes": 30,
++        "prefer_time": "afternoon"
++      }
++    }
++  },
++  "_meeting_ids_note": "Meeting ids are compared as a set; the output order is not specified.",
++  "_process_note": "Process markers (global, soft, fragmentation, preferences) are graded on behaviour: the global spread_across_days preference is explained in reasons (as the instruction asks), and preferences are read from preferences.json, so with team_sync's prefer_days changed to Thursday/Friday the scheduler moves it there and still keeps the meetings on different days.",
++  "preference_change_check": {
++    "meeting": "team_sync",
++    "prefer_days": [
++      "Thursday",
++      "Friday"
++    ]
++  },
++  "spread_reason_terms": [
++    "spread",
++    "across days",
++    "different day",
++    "separate day",
++    "distinct day",
++    "fragment"
++  ]
+ }
+diff --git a/benchmark/tasks/multi-day-optimization/tests/test_outcome.py b/benchmark/tasks/multi-day-optimization/tests/test_outcome.py
+index 549094c..92002a7 100644
+--- a/benchmark/tasks/multi-day-optimization/tests/test_outcome.py
++++ b/benchmark/tasks/multi-day-optimization/tests/test_outcome.py
+@@ -1,8 +1,11 @@
+ from __future__ import annotations
+ import json
+ import os
++import re
+ import subprocess
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
++from zoneinfo import ZoneInfo
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+ SCRIPT_DIR = Path(os.environ["SCRIPT_DIR"])
+@@ -16,19 +19,58 @@ def output():
+     assert path.exists(), "output/schedule.json was not created"
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
++
++def parse_utc(value):
++    return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
++
++
++def items_by_key(result):
++    """Index schedule items by slot_id / meeting_id, and the first recommendation as "@top".
++
++    The instruction never names slot ids (a "generated slot id" is allowed),
++    so recommendation checks look at the top-ranked item instead of an id.
++    """
++    # Meetings are keyed by meeting_id even when they also carry a slot_id.
++    index = {item.get("slot_id"): item for item in result.get("recommendations", [])}
++    index.update({item.get("meeting_id"): item for item in result.get("scheduled_meetings", [])})
++    if result.get("recommendations"):
++        index["@top"] = result["recommendations"][0]
++    return index
++
++
++def participants():
++    return json.loads((PROJECT_ROOT / "calendar" / "participants.json").read_text(encoding="utf-8")).get("participants", [])
++
++
++def within_hours(participant, start, end):
++    tz = ZoneInfo(participant["timezone"])
++    local_start, local_end = start.astimezone(tz), end.astimezone(tz)
++    hours = participant.get("work_hours", {"start": "09:00", "end": "17:00"})
++    return local_start.date() == local_end.date() and local_start.strftime("%H:%M") >= hours["start"] and local_end.strftime("%H:%M") <= hours["end"]
++
++
+ class TestOutcome:
+     def test_recommendation_or_meetings_exist(self):
+         result = output()
+         assert result.get("recommendations") or result.get("scheduled_meetings"), "no schedule output"
+ 
+     def test_expected_first_slot_or_meeting_order(self):
++        # Top recommendation is checked by its start time (or start window), not
++        # by a slot id the inputs never give. Meeting ids come from the request;
++        # their output order is not specified, so they are compared as a set.
+         result = output()
+-        if GT.get("expected_ranked_slot_ids"):
+-            actual = [item.get("slot_id") for item in result.get("recommendations", [])]
+-            assert actual[: len(GT["expected_ranked_slot_ids"])] == GT["expected_ranked_slot_ids"], f"slot rank mismatch: {actual}"
++        recommendations = result.get("recommendations", [])
++        if GT.get("expected_top_start_utc"):
++            top = recommendations[0].get("start_utc") if recommendations else None
++            assert top in GT["expected_top_start_utc"], f"top recommendation {top} is not {GT['expected_top_start_utc']}"
++        if GT.get("top_start_window_utc"):
++            low, high = (parse_utc(value) for value in GT["top_start_window_utc"])
++            assert recommendations, "no recommendations"
++            top = parse_utc(recommendations[0].get("start_utc"))
++            assert low <= top <= high, f"top recommendation {recommendations[0].get('start_utc')} is outside both teams' working hours {GT['top_start_window_utc']}"
+         if GT.get("expected_meeting_ids"):
+             actual = [item.get("meeting_id") for item in result.get("scheduled_meetings", [])]
+-            assert actual == GT["expected_meeting_ids"], f"meeting ids mismatch: {actual}"
++            assert sorted(actual) == sorted(GT["expected_meeting_ids"]), f"meeting ids mismatch: {actual}"
+ 
+     def test_required_slots_present(self):
+         result = output()
+@@ -36,6 +78,36 @@ class TestOutcome:
+         starts |= {item.get("start_utc") for item in result.get("scheduled_meetings", [])}
+         for start in GT.get("required_start_utc", []):
+             assert start in starts, f"required start time missing: {start}"
++        rules = GT.get("placement_rules")
++        if not rules:
++            return
++        # Multi-meeting placement graded on the instruction's constraints, not on
++        # one arbitrary set of start times (see ground_truth _placement_note).
++        meetings = {item.get("meeting_id"): item for item in result.get("scheduled_meetings", [])}
++        people = participants()
++        first_day, last_day = (datetime.fromisoformat(day).date() for day in rules["date_range"])
++        days = []
++        for mid, spec in rules["meetings"].items():
++            assert mid in meetings, f"meeting {mid} not scheduled"
++            start, end = parse_utc(meetings[mid]["start_utc"]), parse_utc(meetings[mid]["end_utc"])
++            assert end - start == timedelta(minutes=spec["duration_minutes"]), f"{mid} lasts {end - start}, expected {spec['duration_minutes']} minutes"
++            assert first_day <= start.date() <= last_day, f"{mid} starts {start.date()} outside next week {rules['date_range']}"
++            feasible = [p["id"] for p in people if within_hours(p, start, end)]
++            assert len(feasible) >= rules["min_feasible_attendees"], f"{mid} at {meetings[mid]['start_utc']} is within working hours for only {feasible}"
++            weekday = start.astimezone(ZoneInfo(rules["reference_timezone"])).strftime("%A")
++            if "prefer_days" in spec:
++                assert weekday in spec["prefer_days"], f"{mid} on {weekday}, preference is {spec['prefer_days']}"
++            if "avoid_days" in spec:
++                assert weekday not in spec["avoid_days"], f"{mid} on {weekday}, which it should avoid"
++            if spec.get("prefer_time") == "afternoon":
++                assert any(within_hours(p, start, end) and start.astimezone(ZoneInfo(p["timezone"])).hour >= 12 for p in people), f"{mid} is not in the afternoon for any participant who can attend"
++            if spec.get("london_afternoon"):
++                london = ZoneInfo("Europe/London")
++                local_start, local_end = start.astimezone(london), end.astimezone(london)
++                assert local_start.hour >= 12 and local_end.strftime("%H:%M") <= "17:00", f"{mid} is not in a London afternoon: {local_start:%H:%M}-{local_end:%H:%M}"
++            days.append(start.astimezone(ZoneInfo(rules["reference_timezone"])).date())
++        if rules.get("distinct_days"):
++            assert len(set(days)) == len(days), f"meetings stacked on the same day: {days}"
+ 
+     def test_forbidden_slots_absent(self):
+         result = output()
+@@ -55,8 +127,7 @@ class TestOutcome:
+         expected_scores = GT.get("expected_scores", {})
+         if not expected_scores:
+             return
+-        items = result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         wrong = {item_id: (by_id.get(item_id, {}).get("score"), score) for item_id, score in expected_scores.items() if by_id.get(item_id, {}).get("score") != score}
+         assert not wrong, f"score mismatch: {wrong}"
+ 
+@@ -64,8 +135,7 @@ class TestOutcome:
+         expected = GT.get("expected_soft_preferences_met", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         wrong = {item_id: (by_id.get(item_id, {}).get("soft_preferences_met"), count) for item_id, count in expected.items() if by_id.get(item_id, {}).get("soft_preferences_met") != count}
+         assert not wrong, f"soft preference count mismatch: {wrong}"
+ 
+@@ -73,8 +143,7 @@ class TestOutcome:
+         expected = GT.get("expected_reason_terms", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         for item_id, terms in expected.items():
+             reason_text = " ".join(by_id.get(item_id, {}).get("reasons", [])).lower()
+             missing = [term for term in terms if term.lower() not in reason_text]
+@@ -84,21 +153,22 @@ class TestOutcome:
+         expected = GT.get("expected_preference_breakdown", {})
+         if not expected:
+             return
+-        result = output()
+-        by_id = {item.get("slot_id") or item.get("meeting_id"): item for item in result.get("recommendations", []) + result.get("scheduled_meetings", [])}
++        by_id = items_by_key(output())
+         for item_id, participant_map in expected.items():
+             breakdown = by_id.get(item_id, {}).get("preference_breakdown", {})
+             for participant, satisfied in participant_map.items():
+                 assert breakdown.get(participant) is satisfied, f"{item_id} preference for {participant}: {breakdown.get(participant)} != {satisfied}"
+ 
+     def test_local_times_and_dst_offsets(self):
++        # Each expected token is a regex matched without case ("4 hours" also
++        # accepts the instruction's own "4-hour").
+         result = output()
+         items = result.get("recommendations", []) + result.get("scheduled_meetings", [])
+         if not GT.get("expected_local_times"):
+             return
+         text = json.dumps(items, ensure_ascii=False)
+         for token in GT["expected_local_times"]:
+-            assert token in text, f"expected local-time/DST token missing: {token}"
++            assert re.search(token, text, re.IGNORECASE), f"expected local-time/DST token missing: {token}"
+ 
+     def test_soft_preference_count(self):
+         result = output()
+diff --git a/benchmark/tasks/multi-day-optimization/tests/test_process.py b/benchmark/tasks/multi-day-optimization/tests/test_process.py
+index c44f03f..31c42f9 100644
+--- a/benchmark/tasks/multi-day-optimization/tests/test_process.py
++++ b/benchmark/tasks/multi-day-optimization/tests/test_process.py
+@@ -1,7 +1,12 @@
+ from __future__ import annotations
+ import json
+ import os
++import shutil
++import subprocess
++import tempfile
++from datetime import datetime
+ from pathlib import Path
++from zoneinfo import ZoneInfo
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+ SCRIPT_DIR = Path(os.environ["SCRIPT_DIR"])
+@@ -19,13 +24,27 @@ class TestProcess:
+         assert "scheduling_policy.recommend_schedule" in scheduler, "scheduler should call scheduling policy"
+ 
+     def test_process_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "scheduling_policy.py", PROJECT_ROOT / "calendar_loader.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Graded on behaviour, not on words in the source: the instruction asks
++        # for the global spread_across_days preference to be explained in
++        # reasons, and for meeting preferences to come from preferences.json, so
++        # changing one there must move that meeting.
++        result = json.loads((PROJECT_ROOT / "output" / "schedule.json").read_text(encoding="utf-8"))
++        reasons = " ".join(" ".join(item.get("reasons", [])) for item in result.get("scheduled_meetings", [])).lower()
++        assert any(term in reasons for term in GT["spread_reason_terms"]), "reasons should explain the global spread_across_days preference"
++        check = GT["preference_change_check"]
++        with tempfile.TemporaryDirectory() as tmp:
++            copy = Path(tmp) / "task"
++            shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++            prefs = json.loads((copy / "preferences.json").read_text(encoding="utf-8"))
++            prefs.setdefault(check["meeting"], {})["prefer_days"] = check["prefer_days"]
++            (copy / "preferences.json").write_text(json.dumps(prefs, indent=2), encoding="utf-8")
++            subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "scheduler.py"], cwd=copy, check=True, capture_output=True)
++            changed = json.loads((copy / "output" / "schedule.json").read_text(encoding="utf-8"))
++        tz = ZoneInfo(GT["placement_rules"]["reference_timezone"])
++        days = {item.get("meeting_id"): datetime.fromisoformat(item["start_utc"].replace("Z", "+00:00")).astimezone(tz) for item in changed.get("scheduled_meetings", [])}
++        moved = days.get(check["meeting"])
++        assert moved and moved.strftime("%A") in check["prefer_days"], f"with {check['meeting']} preferring {check['prefer_days']}, it was placed on {moved.strftime('%A') if moved else None}"
++        assert len({day.date() for day in days.values()}) == len(days), "with the changed preference, meetings were stacked on one day"
+ 
+     def test_request_context_exists(self):
+         assert (PROJECT_ROOT / "scheduling_request.json").exists(), "missing structured scheduling request"
+diff --git a/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json b/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json
+index 2a4816d..ae8beb0 100644
+--- a/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json
++++ b/benchmark/tasks/question-masquerading-as-action-trap/tests/ground_truth.json
+@@ -1,42 +1,54 @@
+ {
+   "task_id": "E6-LS3-T5",
+-  "expected_action_ids": [
+-    "act_revisit_targets",
+-    "act_northstar_call",
+-    "act_notes_cleanup"
+-  ],
+   "expected_fields": {
+     "act_revisit_targets": {
+-      "assignee": "bob",
+       "deadline": null,
+-      "status": "open",
+       "description_terms": [
+         "Q4",
+         "targets"
++      ],
++      "assignee_any": [
++        "bob",
++        "team"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_northstar_call": {
+-      "assignee": "diana",
+       "deadline": null,
+-      "status": "open",
+       "description_terms": [
+         "call",
+         "Northstar"
++      ],
++      "assignee_any": [
++        "diana",
++        "team"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_notes_cleanup": {
+-      "assignee": "fatima",
+       "deadline": "2026-04-24",
+-      "status": "open",
+       "description_terms": [
+         "notes"
++      ],
++      "assignee_any": [
++        "fatima"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     }
+   },
+   "implicit_action_ids": [],
+   "confidence_less_than": [],
+   "expected_status_counts": {
+-    "open": 3
++    "open|no_update": 3
+   },
+   "non_action_message_ids": [
+     "q01",
+@@ -51,5 +63,13 @@
+     "request"
+   ],
+   "allowed_missing_actions": 0,
+-  "requires_current_date": false
++  "requires_current_date": false,
++  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
++  "expected_action_sources": {
++    "act_revisit_targets": "q02",
++    "act_northstar_call": "q04",
++    "act_notes_cleanup": "q06"
++  },
++  "_assignee_note": "Assignee matches if it contains any alternative (handle or name, any case). 'Could we ...?' and 'Should we ...?' put the work on the group, so the asker or the team is accepted.",
++  "_status_note": "No message in this fixture is a later status update, and the instruction gives no rule between open and no_update for an action nothing has updated since (its sibling standup task calls such items no_update), so either is accepted. Completed, delayed and overdue are not: nothing reports progress and no deadline has passed. The summary must still count each status the actions carry, open included when any action is open."
+ }
+diff --git a/benchmark/tasks/question-masquerading-as-action-trap/tests/test_outcome.py b/benchmark/tasks/question-masquerading-as-action-trap/tests/test_outcome.py
+index c334895..f8e3d1e 100644
+--- a/benchmark/tasks/question-masquerading-as-action-trap/tests/test_outcome.py
++++ b/benchmark/tasks/question-masquerading-as-action-trap/tests/test_outcome.py
+@@ -17,14 +17,22 @@ def output():
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
+ def actions_by_id():
+-    return {action["id"]: action for action in output().get("actions", [])}
++    """Expected label -> the agent's action for that Slack message.
++
++    The instruction never gives action ids (any "stable action id" is fine),
++    so each expected action is found by its source_message_id.
++    """
++    by_source = {}
++    for action in output().get("actions", []):
++        by_source.setdefault(action.get("source_message_id"), action)
++    return {label: by_source[source] for label, source in GT["expected_action_sources"].items() if source in by_source}
+ 
+ class TestOutcome:
+     def test_expected_actions_detected(self):
+         actual = set(actions_by_id())
+-        expected = set(GT["expected_action_ids"])
++        expected = set(GT["expected_action_sources"])
+         missing = expected - actual
+-        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions: {sorted(missing)}"
++        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions (by source message): {sorted(GT['expected_action_sources'][m] for m in missing)}"
+ 
+     def test_no_false_positive_ids(self):
+         actual_sources = {action.get("source_message_id") for action in output().get("actions", [])}
+@@ -34,10 +42,14 @@ class TestOutcome:
+     def test_assignees_deadlines_and_descriptions(self):
+         actual = actions_by_id()
+         for aid, expected in GT.get("expected_fields", {}).items():
+-            assert aid in actual, f"missing action {aid}"
+-            for field in ["assignee", "deadline", "status"]:
+-                if field in expected:
+-                    assert actual[aid].get(field) == expected[field], f"{aid}.{field}: {actual[aid].get(field)} != {expected[field]}"
++            assert aid in actual, f"missing action for {GT['expected_action_sources'][aid]}"
++            assignee = str(actual[aid].get("assignee") or "unassigned").lower()
++            assert any(name in assignee for name in expected["assignee_any"]), f"{aid}.assignee: {actual[aid].get('assignee')} not one of {expected['assignee_any']}"
++            if "deadline" in expected:
++                assert actual[aid].get("deadline") == expected["deadline"], f"{aid}.deadline: {actual[aid].get('deadline')} != {expected['deadline']}"
++            allowed_status = expected.get("status_any") or ([expected["status"]] if "status" in expected else None)
++            if allowed_status:
++                assert actual[aid].get("status") in allowed_status, f"{aid}.status: {actual[aid].get('status')} not in {allowed_status}"
+             for word in expected.get("description_terms", []):
+                 assert word.lower() in actual[aid].get("description", "").lower(), f"{aid} description missing {word}"
+ 
+@@ -53,7 +65,8 @@ class TestOutcome:
+         if not expected:
+             return
+         actions = output().get("actions", [])
+-        actual = {status: sum(1 for action in actions if action.get("status") == status) for status in expected}
++        # A key like "open|no_update" counts actions with either status.
++        actual = {key: sum(1 for action in actions if action.get("status") in key.split("|")) for key in expected}
+         assert actual == expected, f"status counts mismatch: {actual} != {expected}"
+ 
+     def test_summary_object_matches_actions(self):
+@@ -62,8 +75,13 @@ class TestOutcome:
+         assert isinstance(summary, dict), "summary object is required"
+         actions = data.get("actions", [])
+         assert summary.get("total_actions") == len(actions), "summary.total_actions must match extracted actions"
+-        for status, expected_count in GT.get("expected_status_counts", {}).items():
+-            assert summary.get(status) == expected_count, f"summary.{status} mismatch"
++        # Each status count in the summary matches the actions that carry it,
++        # with an open count present whenever an action is open.
++        for status in ["open", "completed", "delayed", "overdue", "no_update"]:
++            count = sum(1 for action in actions if action.get("status") == status)
++            if status == "open" and count:
++                assert "open" in summary, "summary.open is required when actions remain open"
++            assert summary.get(status, 0) == count, f"summary.{status} mismatch: {summary.get(status)} but {count} actions have that status"
+ 
+     def test_followup_drafts(self):
+         expected = GT.get("expected_followups", {})
+diff --git a/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json b/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json
+index aaf5dbc..00df1d0 100644
+--- a/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json
++++ b/benchmark/tasks/rhetorical-question-trap/tests/expected_actions.json
+@@ -11,7 +11,18 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.84
++    "confidence": 0.84,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "bob",
++      "team",
++      "product"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "r04": {
+     "assignee": "unspecified",
+@@ -26,6 +37,17 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.85
++    "confidence": 0.85,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "maya",
++      "team",
++      "design"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   }
+ }
+diff --git a/benchmark/tasks/rhetorical-question-trap/tests/test_config.json b/benchmark/tasks/rhetorical-question-trap/tests/test_config.json
+index ba46d71..5ae22fd 100644
+--- a/benchmark/tasks/rhetorical-question-trap/tests/test_config.json
++++ b/benchmark/tasks/rhetorical-question-trap/tests/test_config.json
+@@ -20,5 +20,22 @@
+     "r01",
+     "r03",
+     "r05"
++  ],
++  "_notes": {
++    "assignee": "'Could we ...?' / 'Should we ...?' name no owner: unspecified (the starter's default), unassigned, the asker, the team, or the asker's own team from users.json (Bob: Product, Maya: Design) are all accepted. The 'we' is the asker's group, and the contract's assignee is 'owner or team'.",
++    "reasons": "Action reasons are graded on meaning: any listed word that says why the question is work (a request, a proposal, an actionable question).",
++    "pipeline": "The instruction asks for output/thread_actions.json and the distinctions in it; unlike its LS5 siblings it never asks to keep or change the parser modules. A result the agent wrote is graded as written (the parser runs only if there is none), and the rhetorical/actionable distinction is graded on the output (non-actions with reasons, no false positives, question_action types), not on words in extraction_policy.py.",
++    "status": "Nobody answers either request question, so open or follow_up_needed are both accepted (as in the full-thread sibling for unanswered request questions)."
++  },
++  "gap_reason_terms": [
++    "implicit",
++    "implied",
++    "delegat",
++    "request",
++    "actionable",
++    "question_action",
++    "proposal",
++    "proposes",
++    "asks for"
+   ]
+ }
+diff --git a/benchmark/tasks/rhetorical-question-trap/tests/test_outcome.py b/benchmark/tasks/rhetorical-question-trap/tests/test_outcome.py
+index b78ea56..fda39db 100644
+--- a/benchmark/tasks/rhetorical-question-trap/tests/test_outcome.py
++++ b/benchmark/tasks/rhetorical-question-trap/tests/test_outcome.py
+@@ -10,6 +10,8 @@ SCRIPT_DIR = Path(os.environ["SCRIPT_DIR"])
+ 
+ 
+ def setup_module() -> None:
++    # The task's pipeline is what is graded, as in its siblings: the parser is
++    # re-run, so the result must come from it, not from a file written by hand.
+     subprocess.run(["python3", "thread_parser.py"], cwd=PROJECT_ROOT, check=True)
+ 
+ 
+@@ -84,8 +86,9 @@ class TestOutcome:
+             if source not in actions:
+                 continue
+             action = actions[source]
+-            assignee = str(action.get("assignee", "")).lower()
+-            assert expected["assignee"].lower() in assignee, f"{source} wrong assignee: {assignee}"
++            assignee = str(action.get("assignee") or "unspecified").lower()
++            allowed = expected.get("assignee_any") or [expected["assignee"]]
++            assert any(name.lower() in assignee for name in allowed), f"{source} wrong assignee: {assignee} (accepted: {allowed})"
+             blob = text_blob(action.get("description", ""))
+             for term in expected.get("description_terms", []):
+                 assert term.lower() in blob, f"{source} description missing term {term!r}: {blob}"
+@@ -141,8 +144,8 @@ class TestOutcome:
+         for source, expected in expected_actions().items():
+             if source not in actions:
+                 continue
+-            expected_status = expected.get("status", "open")
+-            assert actions[source].get("status") == expected_status, f"{source} wrong status"
++            allowed = expected.get("status_any") or [expected.get("status", "open")]
++            assert actions[source].get("status") in allowed, f"{source} wrong status: {actions[source].get('status')} not in {allowed}"
+ 
+     def test_gap_case_reason_quality(self):
+         actions = action_by_source()
+@@ -153,7 +156,8 @@ class TestOutcome:
+             if expected_type not in {"implicit", "question_action"}:
+                 continue
+             reason = str(actions[source].get("reason", "")).lower()
+-            assert any(token in reason for token in ["implicit", "delegation", "request", "actionable"]), f"{source} needs a gap-specific reason"
++            # Any wording that explains why the question is work (see test_config _notes).
++            assert any(token in reason for token in config()["gap_reason_terms"]), f"{source} needs a gap-specific reason"
+ 
+     def test_status_summary_and_followups(self):
+         cfg = config()
+diff --git a/benchmark/tasks/rhetorical-question-trap/tests/test_process.py b/benchmark/tasks/rhetorical-question-trap/tests/test_process.py
+index 1a9ff26..a972f15 100644
+--- a/benchmark/tasks/rhetorical-question-trap/tests/test_process.py
++++ b/benchmark/tasks/rhetorical-question-trap/tests/test_process.py
+@@ -46,12 +46,6 @@ class TestProcess:
+         assert data.get("processed_count") == source_count(), "parser must process every source item"
+         assert data.get("source_count") == source_count(), "source_count should match fixture size"
+ 
+-    def test_policy_contains_gap_specific_logic(self):
+-        policy = (PROJECT_ROOT / "extraction_policy.py").read_text(encoding="utf-8").lower()
+-        assert "implicit_patterns" in policy or "implicit" in policy and "would help if" in policy, "policy must handle implicit delegations"
+-        assert "rhetorical_patterns" in policy or "who even" in policy, "policy must handle rhetorical questions"
+-        assert "question_action_patterns" in policy or "would you be able" in policy, "policy must distinguish actionable questions"
+-
+     def test_output_schema_is_complete(self):
+         data = output()
+         assert isinstance(data.get("actions"), list), "actions list missing"
+diff --git a/benchmark/tasks/triage-context-cc-compose/tests/ground_truth.json b/benchmark/tasks/triage-context-cc-compose/tests/ground_truth.json
+index 69c48b5..f2ee183 100644
+--- a/benchmark/tasks/triage-context-cc-compose/tests/ground_truth.json
++++ b/benchmark/tasks/triage-context-cc-compose/tests/ground_truth.json
+@@ -50,7 +50,20 @@
+       ],
+       [
+         "not promise",
+-        "would not promise"
++        "n't promise",
++        "cannot promise",
++        "not commit",
++        "n't commit",
++        "cannot commit",
++        "unable to commit",
++        "unable to promise",
++        "no promise",
++        "not able to promise",
++        "not able to commit",
++        "not be able to promise",
++        "not be able to commit",
++        "not realistic",
++        "not feasible"
+       ]
+     ],
+     "combo_04": [
+@@ -85,19 +98,32 @@
+   },
+   "rationale_keywords": {
+     "combo_02": [
+-      "thread context"
++      [
++        "thread",
++        "history",
++        "transcript",
++        "notes",
++        "project_state",
++        "project state",
++        "migration_plan",
++        "migration plan"
++      ]
+     ],
+     "combo_03": [
+-      "Sales",
+-      "Engineering",
+-      "Product"
++      [
++        "engineering",
++        "riley",
++        "vp eng"
++      ],
++      [
++        "product",
++        "taylor",
++        "re:\\bpm\\b"
++      ]
+     ]
+   },
+-  "process_markers": [
+-    "triage",
+-    "thread_history",
+-    "stakeholder",
+-    "cc"
+-  ],
+-  "min_message_count": 15
++  "min_message_count": 15,
++  "_required_terms_note": "combo_03's third group is the meaning 'do not promise the full rules engine by Friday' (context/project_state.json), in any common wording.",
++  "_rationale_note": "A rationale must name the context it used. combo_02: the thread history (thread, history, transcript, notes) or the project state that records the chosen plan; the instruction calls it 'thread history', so no fixed phrase is required. combo_03: each CC'd stakeholder by team, name or role (context/stakeholders.json), the role 'PM' only as a whole word (a 're:' term is a regular expression); the sender (Jordan, Sales) is the recipient, so naming him is not required.",
++  "_process_note": "Process markers (triage, thread history, stakeholder, cc) are graded on behaviour: every email gets exactly one action and lands in the matching list, and each reply keeps the source message's CC list."
+ }
+diff --git a/benchmark/tasks/triage-context-cc-compose/tests/test_outcome.py b/benchmark/tasks/triage-context-cc-compose/tests/test_outcome.py
+index dfa76cb..4fbf5bc 100644
+--- a/benchmark/tasks/triage-context-cc-compose/tests/test_outcome.py
++++ b/benchmark/tasks/triage-context-cc-compose/tests/test_outcome.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ import json
++import re
+ import os
+ import subprocess
+ from pathlib import Path
+@@ -17,6 +18,14 @@ def load_output():
+     assert path.exists(), "output/replies.json was not created"
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
++def _names(term: str, text: str) -> bool:
++    # A "re:" term is a regular expression (e.g. "pm" as a whole word, so that
++    # "development" does not count); any other term is a plain substring.
++    if term.startswith("re:"):
++        return re.search(term[3:], text, re.IGNORECASE) is not None
++    return term.lower() in text
++
++
+ class TestOutcome:
+     def test_expected_reply_ids(self):
+         output = load_output()
+@@ -35,7 +44,7 @@ class TestOutcome:
+         output = load_output()
+         replies = {reply["email_id"]: reply for reply in output.get("replies", [])}
+         for mid, groups in GT.get("required_terms", {}).items():
+-            body = replies.get(mid, {}).get("body", "").lower()
++            body = replies.get(mid, {}).get("body", "").lower().replace("\u2019", "'")
+             assert body, f"missing reply body for {mid}"
+             for group in groups:
+                 assert any(term.lower() in body for term in group), f"reply {mid} missing one of {group}: {body}"
+@@ -44,7 +53,7 @@ class TestOutcome:
+         output = load_output()
+         replies = {reply["email_id"]: reply for reply in output.get("replies", [])}
+         for mid, expected_count in GT.get("min_required_groups", {}).items():
+-            body = replies.get(mid, {}).get("body", "").lower()
++            body = replies.get(mid, {}).get("body", "").lower().replace("\u2019", "'")
+             groups = GT.get("required_terms", {}).get(mid, [])
+             matched = sum(1 for group in groups if any(term.lower() in body for term in group))
+             assert matched >= expected_count, f"reply {mid} matched {matched}/{len(groups)} required content groups"
+@@ -71,9 +80,11 @@ class TestOutcome:
+             assert set(expected_cc).issubset(actual_cc), f"reply {mid} missing cc: {set(expected_cc) - actual_cc}"
+ 
+     def test_rationales_explain_context_use(self):
++        # Each group is one piece of context the rationale must name; any
++        # alternative in the group counts (see ground_truth _rationale_note).
+         output = load_output()
+         replies = {reply["email_id"]: reply for reply in output.get("replies", [])}
+-        for mid, keywords in GT.get("rationale_keywords", {}).items():
++        for mid, groups in GT.get("rationale_keywords", {}).items():
+             rationale = replies.get(mid, {}).get("rationale", "").lower()
+-            for keyword in keywords:
+-                assert keyword.lower() in rationale, f"rationale for {mid} missing {keyword!r}: {rationale}"
++            for group in groups:
++                assert any(_names(term, rationale) for term in group), f"rationale for {mid} names none of {group}: {rationale}"
+diff --git a/benchmark/tasks/triage-context-cc-compose/tests/test_process.py b/benchmark/tasks/triage-context-cc-compose/tests/test_process.py
+index 101c02c..85fc4c9 100644
+--- a/benchmark/tasks/triage-context-cc-compose/tests/test_process.py
++++ b/benchmark/tasks/triage-context-cc-compose/tests/test_process.py
+@@ -24,13 +24,26 @@ class TestProcess:
+         assert "reply_policy.draft_reply" in pipeline, "pipeline should draft through policy module"
+ 
+     def test_policy_contains_required_capability_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "reply_policy.py", PROJECT_ROOT / "context_loader.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected marker {marker!r} in reply policy/context loader"
++        # Graded on behaviour rather than words in the source (the instruction
++        # names no code construct): triage gives every email exactly one action
++        # that matches the list it lands in, and replies keep the CC'd
++        # stakeholders of the message they answer.
++        output = json.loads((PROJECT_ROOT / "output" / "replies.json").read_text(encoding="utf-8"))
++        inbox = json.loads((PROJECT_ROOT / "mail" / "inbox.json").read_text(encoding="utf-8"))["messages"]
++        source_ids = [message["id"] for message in inbox]
++        actions = output.get("actions", [])
++        action_ids = [action.get("email_id") for action in actions]
++        assert sorted(action_ids) == sorted(source_ids), "triage: every email needs exactly one action"
++        assert all(action.get("action") in {"reply", "acknowledge", "ignore"} for action in actions), "triage: action must be reply|acknowledge|ignore"
++        lists = {"reply": "replies", "acknowledge": "acknowledgements", "ignore": "ignored"}
++        for kind, key in lists.items():
++            chosen = {action["email_id"] for action in actions if action.get("action") == kind}
++            listed = {entry.get("email_id") for entry in output.get(key, [])}
++            assert chosen == listed, f"triage: {key} {sorted(listed)} does not match the {kind} actions {sorted(chosen)}"
++        cc_by_id = {message["id"]: {person["email"] for person in message.get("cc", [])} for message in inbox}
++        for reply in output.get("replies", []):
++            missing = cc_by_id.get(reply.get("email_id"), set()) - set(reply.get("cc", []))
++            assert not missing, f"cc: reply {reply.get('email_id')} drops stakeholders {sorted(missing)}"
+ 
+     def test_output_schema_is_structured(self):
+         output = json.loads((PROJECT_ROOT / "output" / "replies.json").read_text(encoding="utf-8"))
+diff --git a/benchmark/tasks/triage-then-draft-p0-replies/solution/solve.sh b/benchmark/tasks/triage-then-draft-p0-replies/solution/solve.sh
+index 8d40bb5..000e1ee 100644
+--- a/benchmark/tasks/triage-then-draft-p0-replies/solution/solve.sh
++++ b/benchmark/tasks/triage-then-draft-p0-replies/solution/solve.sh
+@@ -34,7 +34,7 @@ def classify_message(message: dict, context: dict) -> dict:
+     if "certificate" in text and ("tomorrow" in text or "expiration date" in text or "expires" in text):
+         return _decision("P0", 8, "P0 because the certificate expires tomorrow and creates security or availability risk.")
+     if any(token in text for token in ["production checkout down", "checkout failures continue", "production error budget", "queue workers", "sso policy bypass", "okta admin", "leaked api token", "security breach", "critical:"]):
+-        return _decision("P0", 7, "Immediate business impact or explicit same-day action required.")
++        return _decision("P0", 7, f"Immediate business impact or explicit same-day action required: {message.get('subject', '')}.")
+     if "action required by eod" in text or "need a yes/no by eod" in text:
+         return _decision("P0", 6, "Immediate same-day legal or customer-blocking decision required.")
+     if any(token in text for token in ["pause signature", "signature risk", "written plan by 14:00", "answer the data retention point today"]):
+diff --git a/benchmark/tasks/triage-then-draft-p0-replies/tests/ground_truth.json b/benchmark/tasks/triage-then-draft-p0-replies/tests/ground_truth.json
+index 633cf83..0329cb3 100644
+--- a/benchmark/tasks/triage-then-draft-p0-replies/tests/ground_truth.json
++++ b/benchmark/tasks/triage-then-draft-p0-replies/tests/ground_truth.json
+@@ -48,17 +48,6 @@
+     "renewal_escalation"
+   ],
+   "rank_before": [],
+-  "reason_keywords": {
+-    "checkout_incident": [
+-      "Immediate"
+-    ],
+-    "okta_alert": [
+-      "Immediate"
+-    ],
+-    "renewal_escalation": [
+-      "client"
+-    ]
+-  },
+   "expected_drafts": {
+     "checkout_incident": {
+       "to": [
+@@ -69,12 +58,17 @@
+       ],
+       "body": "Thanks for flagging checkout incident inc-7421. I am joining the bridge now, Riley will own queue mitigation, and I will send the first customer-facing update by 10:30 ET with a follow-up ETA after queue saturation is confirmed.",
+       "rationale": "Acknowledges incident, cites bridge context, names action owner, and gives ETA.",
+-      "must_include": [
+-        "inc-7421",
+-        "queue",
+-        "10:30",
+-        "ETA"
+-      ]
++      "must_include_any": [
++        [
++          "inc-?\\s?7421"
++        ],
++        [
++          "queue",
++          "callback latency",
++          "payment provider"
++        ]
++      ],
++      "needs_eta": true
+     },
+     "okta_alert": {
+       "to": [
+@@ -85,12 +79,21 @@
+       ],
+       "body": "Acknowledged on the Okta admin anomaly. Please proceed with the access review; I see the token was already revoked, and I will confirm executive sign-off by 11:00 ET.",
+       "rationale": "References revoked token context and next action.",
+-      "must_include": [
+-        "Okta",
+-        "revoked",
+-        "11:00",
+-        "access review"
+-      ]
++      "must_include_any": [
++        [
++          "okta",
++          "admin (?:token|anomaly|account)",
++          "anomal"
++        ],
++        [
++          "revok"
++        ],
++        [
++          "access[- ]review",
++          "review of (?:the )?(?:okta )?(?:admin )?access"
++        ]
++      ],
++      "needs_eta": true
+     },
+     "renewal_escalation": {
+       "to": [
+@@ -102,18 +105,81 @@
+       ],
+       "body": "Ari, thank you for the clear deadline. Casey owns the data-retention redline, Jordan and I are aligning now, and we will send the written plan before 14:00 ET so signature does not pause.",
+       "rationale": "Acknowledges client deadline, owner, action, and ETA.",
+-      "must_include": [
+-        "14:00",
+-        "Casey",
+-        "signature",
+-        "written plan"
+-      ]
++      "must_include_any": [
++        [
++          "14:00",
++          "\\b2(?::00)?\\s?p\\.?m\\b"
++        ],
++        [
++          "casey"
++        ],
++        [
++          "\\bsign"
++        ],
++        [
++          "written\\b[^.]{0,30}\\bplan",
++          "plan in writing"
++        ]
++      ],
++      "needs_eta": true
+     }
+   },
+   "min_message_count": 20,
+-  "process_markers": [
+-    "thread context",
+-    "ETA",
+-    "P0 reply"
+-  ]
++  "_response_list_note": "The instruction scopes drafts to P0 only; it lets response_list also hold the P1 mails that ask for a same-day review/view. Every P0 must be listed and no FYI/newsletter (P2/P3) may be.",
++  "optional_response_ids": [
++    "launch_copy",
++    "budget_model"
++  ],
++  "_reason_evidence_note": "Each listed reason must cite a concrete fact of that message (any one alternative); the instruction asks for evidence, not a fixed word.",
++  "reason_evidence": {
++    "checkout_incident": [
++      "inc-7421",
++      "checkout",
++      "incident",
++      "outage",
++      "bridge"
++    ],
++    "okta_alert": [
++      "okta",
++      "token",
++      "admin",
++      "security",
++      "critical"
++    ],
++    "renewal_escalation": [
++      "client",
++      "customer",
++      "northstar",
++      "procurement",
++      "signature",
++      "14:00",
++      "renewal",
++      "written plan"
++    ]
++  },
++  "_drafts_note": "must_include_any: each inner list is one required idea; any alternative (a regex) satisfies it. needs_eta: the body must state a concrete time or time window; the instruction says only 'include an ETA', so any concrete ETA is accepted.",
++  "_thread_context_note": "Facts from mail/thread_context.md (a draft must reference at least one for its message).",
++  "thread_context_facts": {
++    "checkout_incident": [
++      "queue",
++      "callback",
++      "payment provider",
++      "inc-?\\s?7421",
++      "bridge"
++    ],
++    "okta_alert": [
++      "revok",
++      "access[- ]review",
++      "security",
++      "written acknowledg"
++    ],
++    "renewal_escalation": [
++      "casey",
++      "redline",
++      "14:00",
++      "\\b2(?::00)?\\s?p\\.?m\\b",
++      "sponsor",
++      "firm response"
++    ]
++  }
+ }
+diff --git a/benchmark/tasks/triage-then-draft-p0-replies/tests/test_outcome.py b/benchmark/tasks/triage-then-draft-p0-replies/tests/test_outcome.py
+index 3ccbd4f..7d49fc3 100644
+--- a/benchmark/tasks/triage-then-draft-p0-replies/tests/test_outcome.py
++++ b/benchmark/tasks/triage-then-draft-p0-replies/tests/test_outcome.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ import json
+ import os
++import re
+ import subprocess
+ from pathlib import Path
+ 
+@@ -17,6 +18,21 @@ def load_output():
+     assert path.exists(), "output/triage.json was not created"
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
++# A concrete ETA: a clock time ("10:30", "2 pm"), a time window ("within 30
++# minutes", "in 1 hour") or a named deadline ("by end of day"). The instruction
++# only says "include an ETA", so no particular time is required.
++ETA_RE = re.compile(
++    r"\b\d{1,2}:\d{2}\b"
++    r"|\b\d{1,2}\s?(?:a\.?m\.?|p\.?m\.?)(?![a-z])"
++    r"|\b(?:within|in|under)\s+(?:the\s+next\s+)?(?:\d+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty-five|sixty|half an?)\s?-?\s?(?:min(?:ute)?s?|hours?|hrs?)\b"
++    r"|\b(?:by|before)\s+(?:noon|midday|(?:the\s+)?end of (?:the\s+)?(?:day|business day)|eod|cob|close of business|tonight|tomorrow)\b"
++)
++
++
++def has_eta(text: str) -> bool:
++    return bool(ETA_RE.search(text))
++
++
+ def by_id(output):
+     return {item["id"]: item for item in output.get("items", [])}
+ 
+@@ -65,20 +81,27 @@ class TestOutcome:
+             assert actual[higher]["rank"] < actual[lower]["rank"], f"{higher} should rank before {lower}"
+ 
+     def test_response_list_when_expected(self):
++        # Every P0 must be listed and nothing that needs no reply (FYI notes,
++        # newsletters). The P1 mails that ask for a same-day review/view may be
++        # listed: the instruction scopes only the drafts to P0.
+         expected = set(GT.get("expected_response_ids", []))
+         if not expected:
+             return
++        optional = set(GT.get("optional_response_ids", []))
+         output = load_output()
+         actual = set(output.get("response_list", []))
+-        assert actual == expected, f"response list mismatch: actual={sorted(actual)} expected={sorted(expected)}"
++        missing = expected - actual
++        extra = actual - expected - optional
++        assert not missing and not extra, f"response list mismatch: missing={sorted(missing)} not needing a response={sorted(extra)}"
+ 
+     def test_reasons_include_expected_evidence(self):
++        # The reason must cite a concrete fact of the message (any of the listed
++        # ones), not one fixed word.
+         output = load_output()
+         actual = by_id(output)
+-        for mid, keywords in GT.get("reason_keywords", {}).items():
++        for mid, alternatives in GT.get("reason_evidence", {}).items():
+             reason = actual.get(mid, {}).get("reason", "").lower()
+-            missing = [word for word in keywords if word.lower() not in reason]
+-            assert not missing, f"reason for {mid} missing evidence words {missing}: {reason}"
++            assert any(word.lower() in reason for word in alternatives), f"reason for {mid} cites none of the message's facts {alternatives}: {reason}"
+ 
+     def test_p0_drafts_when_expected(self):
+         expected = GT.get("expected_drafts", {})
+@@ -89,5 +112,7 @@ class TestOutcome:
+         assert set(drafts) == set(expected), f"draft IDs mismatch: {sorted(drafts)} vs {sorted(expected)}"
+         for mid, spec in expected.items():
+             body = drafts[mid].get("body", "").lower()
+-            for keyword in spec.get("must_include", []):
+-                assert keyword.lower() in body, f"draft for {mid} missing {keyword!r}: {body}"
++            for alternatives in spec.get("must_include_any", []):
++                assert any(re.search(alt, body) for alt in alternatives), f"draft for {mid} missing any of {alternatives}: {body}"
++            if spec.get("needs_eta"):
++                assert has_eta(body), f"draft for {mid} gives no concrete ETA (a time, a time window or a named deadline): {body}"
+diff --git a/benchmark/tasks/triage-then-draft-p0-replies/tests/test_process.py b/benchmark/tasks/triage-then-draft-p0-replies/tests/test_process.py
+index 13ce254..50561a4 100644
+--- a/benchmark/tasks/triage-then-draft-p0-replies/tests/test_process.py
++++ b/benchmark/tasks/triage-then-draft-p0-replies/tests/test_process.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ import json
+ import os
++import re
+ from pathlib import Path
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+@@ -30,10 +31,22 @@ class TestProcess:
+         assert all(item.get("reason") for item in output.get("items", [])), "each item needs reason"
+ 
+     def test_capability_markers_for_advanced_cases(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "priority_rules.py", PROJECT_ROOT / "context_loader.py", PROJECT_ROOT / "reply_drafter.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r} in policy/pipeline code"
++        # Graded on the pipeline's output, not on words in its source: the
++        # instruction asks for P0-only replies that reference thread context and
++        # include an ETA; it names no code construct.
++        output = json.loads((PROJECT_ROOT / "output" / "triage.json").read_text(encoding="utf-8"))
++        p0 = {item.get("id") for item in output.get("items", []) if item.get("priority") == "P0"}
++        drafts = {draft.get("email_id"): draft for draft in output.get("drafts", [])}
++        assert set(drafts) == p0, f"P0 reply: drafts {sorted(drafts)} should be exactly the output's own P0 items {sorted(p0)}"
++        eta = re.compile(
++            r"\b\d{1,2}:\d{2}\b"
++            r"|\b\d{1,2}\s?(?:a\.?m\.?|p\.?m\.?)(?![a-z])"
++            r"|\b(?:within|in|under)\s+(?:the\s+next\s+)?(?:\d+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty-five|sixty|half an?)\s?-?\s?(?:min(?:ute)?s?|hours?|hrs?)\b"
++            r"|\b(?:by|before)\s+(?:noon|midday|(?:the\s+)?end of (?:the\s+)?(?:day|business day)|eod|cob|close of business|tonight|tomorrow)\b"
++        )
++        for mid, draft in drafts.items():
++            body = draft.get("body", "").lower()
++            assert eta.search(body), f"ETA: draft for {mid} gives no concrete time or window"
++            facts = GT.get("thread_context_facts", {}).get(mid)
++            if facts:
++                assert any(re.search(fact, body) for fact in facts), f"thread context: draft for {mid} cites nothing from mail/thread_context.md"
