@@ -877,6 +877,889 @@ index c44f03f..235af8c 100644
  
      def test_request_context_exists(self):
          assert (PROJECT_ROOT / "scheduling_request.json").exists(), "missing structured scheduling request"
+diff --git a/benchmark/tasks/exact-merge-two-tables/tests/test_outcome.py b/benchmark/tasks/exact-merge-two-tables/tests/test_outcome.py
+index 6505cb0..cd79e3a 100644
+--- a/benchmark/tasks/exact-merge-two-tables/tests/test_outcome.py
++++ b/benchmark/tasks/exact-merge-two-tables/tests/test_outcome.py
+@@ -1,12 +1,11 @@
+ from __future__ import annotations
+ 
++import csv
+ import json
+ import subprocess
+ import sys
+ from pathlib import Path
+ 
+-import pandas as pd
+-
+ from verifier_lib.runtime import emit_report, print_report, run_checks
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+@@ -16,37 +15,106 @@ CUSTOMERS = PROJECT / "customers.csv"
+ ORDERS = PROJECT / "orders_summary.csv"
+ OUTPUT = PROJECT / "output.json"
+ 
++# Records are graded per customer on the fields the schema names (customer_id,
++# total_orders, total_amount, last_order_date, has_orders) and on the customer's
++# attribute values, not against one hidden frame: the schema leaves the other
++# column names, extra columns and row order open.
++
++
++def _rows(path: Path) -> list[dict]:
++    with path.open(encoding="utf-8", newline="") as handle:
++        return list(csv.DictReader(handle))
++
++
++def expected(customers_path: Path = CUSTOMERS, orders_path: Path = ORDERS) -> dict[int, dict]:
++    orders = {int(row["customer_id"]): row for row in _rows(orders_path)}
++    out: dict[int, dict] = {}
++    for row in _rows(customers_path):
++        cid = int(row["customer_id"])
++        order = orders.get(cid)
++        out[cid] = {
++            "attributes": {key: value for key, value in row.items() if key != "customer_id"},
++            "total_orders": int(float(order["total_orders"])) if order else 0,
++            "total_amount": round(float(order["total_amount"]), 2) if order else 0.0,
++            "last_order_date": order["last_order_date"] if order else "",
++            "has_orders": order is not None,
++        }
++    return out
++
++
++def run_script(project: Path = PROJECT) -> dict:
++    output = project / "output.json"
++    if output.exists():
++        output.unlink()
++    subprocess.run([sys.executable, "merge_customers.py"], cwd=project, capture_output=True, text=True, timeout=60)
++    return json.loads(output.read_text(encoding="utf-8")) if output.exists() else {}
++
++
++_CACHE: dict = {}
++
++
++def _run() -> dict:
++    if "payload" not in _CACHE:
++        _CACHE["payload"] = run_script()
++    return _CACHE["payload"]
++
++
++def _fail(message: str):
++    raise AssertionError(message)
++
++
++def record_problems(payload: dict, want: dict[int, dict]) -> list[str]:
++    problems = []
++    for record in payload.get("records", []) or []:
++        try:
++            cid = int(record.get("customer_id"))
++        except (TypeError, ValueError):
++            problems.append(f"record without an integer customer_id: {record.get('customer_id')!r}")
++            continue
++        if cid not in want:
++            problems.append(f"customer {cid} is not in customers.csv")
++            continue
++        exp = want[cid]
++        values = {str(v) for v in record.values()}
++        missing_attrs = [k for k, v in exp["attributes"].items() if v not in values]
++        if missing_attrs:
++            problems.append(f"customer {cid}: customer attributes missing {missing_attrs}")
++        total_orders = record.get("total_orders")
++        if isinstance(total_orders, bool) or not isinstance(total_orders, int) or total_orders != exp["total_orders"]:
++            problems.append(f"customer {cid}: total_orders {total_orders!r} != {exp['total_orders']} (integer)")
++        amount = record.get("total_amount")
++        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or abs(amount - exp["total_amount"]) > 0.005 or round(amount, 2) != amount:
++            problems.append(f"customer {cid}: total_amount {amount!r} != {exp['total_amount']} (rounded to 2 decimals)")
++        if record.get("last_order_date") != exp["last_order_date"]:
++            problems.append(f"customer {cid}: last_order_date {record.get('last_order_date')!r} != {exp['last_order_date']!r}")
++        if record.get("has_orders") is not exp["has_orders"]:
++            problems.append(f"customer {cid}: has_orders {record.get('has_orders')!r} != {exp['has_orders']} (boolean)")
++    return problems
++
+ 
+-def _expected() -> pd.DataFrame:
+-    customers = pd.read_csv(CUSTOMERS)
+-    orders = pd.read_csv(ORDERS)
+-    merged = customers.merge(orders, on="customer_id", how="left", validate="1:1")
+-    merged["has_orders"] = merged["total_orders"].notna()
+-    merged["total_orders"] = merged["total_orders"].fillna(0).astype(int)
+-    merged["total_amount"] = merged["total_amount"].fillna(0.0).round(2)
+-    merged["last_order_date"] = merged["last_order_date"].fillna("")
+-    return merged
++def _matched_amounts_correct() -> bool:
++    problems = record_problems(_run(), expected())
++    if problems:
++        _fail("merged values incorrect: " + "; ".join(problems[:6]) + (f" (+{len(problems) - 6} more)" if len(problems) > 6 else ""))
++    return True
+ 
+ 
+-def _run():
+-    if OUTPUT.exists():
+-        OUTPUT.unlink()
+-    result = subprocess.run([sys.executable, str(SCRIPT)], cwd=PROJECT, capture_output=True, text=True, timeout=60)
+-    payload = json.loads(OUTPUT.read_text(encoding="utf-8")) if OUTPUT.exists() else {}
+-    return result, payload
++def _first_record() -> dict:
++    records = _run().get("records") or [{}]
++    return records[0]
+ 
+ 
+ def run():
+-    expected = _expected()
++    want = expected()
+     public = run_checks("public", [
+-        ("row_count_1000", lambda: _run()[1].get("row_count") == 1000 or (_ for _ in ()).throw(AssertionError("expected 1000 customers"))),
+-        ("total_orders_present", lambda: "total_orders" in _run()[1].get("records", [{}])[0] or (_ for _ in ()).throw(AssertionError("missing total_orders column"))),
++        ("row_count_1000", lambda: _run().get("row_count") == 1000 or _fail("expected 1000 customers")),
++        ("total_orders_present", lambda: "total_orders" in _first_record() or _fail("missing total_orders column")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("all_customers_preserved", lambda: sorted(record["customer_id"] for record in _run()[1].get("records", [])) == expected["customer_id"].tolist() or (_ for _ in ()).throw(AssertionError("left join did not preserve all customers"))),
+-        ("unmatched_reported", lambda: _run()[1].get("unmatched_customers", {}).get("missing_count") == 200 or (_ for _ in ()).throw(AssertionError("expected 200 unmatched customers"))),
+-        ("matched_amounts_correct", lambda: _run()[1].get("records", [])[0:25] == expected.to_dict(orient="records")[0:25] or (_ for _ in ()).throw(AssertionError("merged values incorrect"))),
+-        ("no_duplicate_customer_ids", lambda: len({record["customer_id"] for record in _run()[1].get("records", [])}) == 1000 or (_ for _ in ()).throw(AssertionError("duplicate customer ids detected"))),
++        ("all_customers_preserved", lambda: sorted(int(record["customer_id"]) for record in _run().get("records", [])) == sorted(want) or _fail("left join did not preserve all customers")),
++        ("unmatched_reported", lambda: (_run().get("unmatched_customers") or {}).get("missing_count") == 200 or _fail("expected 200 unmatched customers")),
++        ("matched_amounts_correct", _matched_amounts_correct),
++        ("no_duplicate_customer_ids", lambda: len({record["customer_id"] for record in _run().get("records", [])}) == len(_run().get("records", [])) == 1000 or _fail("duplicate customer ids detected")),
+     ])
+     return emit_report("E3-LS3-T1", public, hidden)
+ 
+diff --git a/benchmark/tasks/exact-merge-two-tables/tests/test_process.py b/benchmark/tasks/exact-merge-two-tables/tests/test_process.py
+index fda7981..f1659dc 100644
+--- a/benchmark/tasks/exact-merge-two-tables/tests/test_process.py
++++ b/benchmark/tasks/exact-merge-two-tables/tests/test_process.py
+@@ -1,25 +1,109 @@
+ from __future__ import annotations
+ 
++import csv
++import shutil
++import sys
++import tempfile
+ from pathlib import Path
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++from verifier_lib.runtime import emit_report, print_report, run_checks
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_outcome as outcome  # noqa: E402
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+-MERGE_CONTRACT = PROJECT / "merge_contract.py"
+-AUDIT = PROJECT / "join_audit.py"
++
++# These checks used to search merge_contract.py and join_audit.py for exact
++# spellings ('how="left"', "fillna(0", "has_orders", "missing_count"). The
++# design contract names the behaviour (left join, 0 fills, explicit has_orders,
++# unmatched count), not those spellings or files, so each check now runs the
++# pipeline on a copy of the data in which five more customers have no orders.
++
++DROPPED = 5
++
++
++def _fail(message: str):
++    raise AssertionError(message)
++
++
++_CACHE: dict = {}
++
++
++def _altered() -> tuple[dict, dict, list[int]]:
++    if "altered" not in _CACHE:
++        with tempfile.TemporaryDirectory() as tmp:
++            work = Path(tmp) / "project"
++            shutil.copytree(PROJECT, work, ignore=shutil.ignore_patterns("output.json", "__pycache__"))
++            path = work / "orders_summary.csv"
++            with path.open(encoding="utf-8", newline="") as handle:
++                reader = csv.DictReader(handle)
++                fields = reader.fieldnames
++                rows = list(reader)
++            dropped = [int(row["customer_id"]) for row in rows[:DROPPED]]
++            with path.open("w", encoding="utf-8", newline="") as handle:
++                writer = csv.DictWriter(handle, fieldnames=fields)
++                writer.writeheader()
++                writer.writerows(rows[DROPPED:])
++            _CACHE["altered"] = (outcome.run_script(work), outcome.expected(work / "customers.csv", path), dropped)
++    return _CACHE["altered"]
++
++
++def _by_id(payload: dict) -> dict[int, dict]:
++    out = {}
++    for record in payload.get("records", []) or []:
++        try:
++            out[int(record.get("customer_id"))] = record
++        except (TypeError, ValueError):
++            continue
++    return out
++
++
++def _left_merge() -> bool:
++    payload, want, dropped = _altered()
++    got = _by_id(payload)
++    lost = sorted(set(want) - set(got))
++    if lost or payload.get("row_count") != len(want):
++        _fail(f"left merge missing: with {DROPPED} more customers without orders, customers dropped {lost[:10]} (row_count {payload.get('row_count')}, expected {len(want)})")
++    return True
++
++
++def _has_orders() -> bool:
++    payload, want, dropped = _altered()
++    got = _by_id(payload)
++    wrong = [cid for cid, exp in want.items() if cid in got and got[cid].get("has_orders") is not exp["has_orders"]]
++    if wrong:
++        _fail(f"has_orders marker missing or wrong for customers {wrong[:10]} (newly order-less: {dropped})")
++    return True
++
++
++def _numeric_fill() -> bool:
++    payload, want, dropped = _altered()
++    got = _by_id(payload)
++    for cid in dropped:
++        record = got.get(cid, {})
++        if record.get("total_orders") != 0 or record.get("total_amount") != 0 or record.get("last_order_date") != "":
++            _fail(f"missing numeric fill handling: customer {cid} without orders has total_orders={record.get('total_orders')!r}, total_amount={record.get('total_amount')!r}, last_order_date={record.get('last_order_date')!r}")
++    return True
++
++
++def _audit_counts() -> bool:
++    payload, want, dropped = _altered()
++    expected_missing = sum(1 for exp in want.values() if not exp["has_orders"])
++    got = (payload.get("unmatched_customers") or {}).get("missing_count")
++    if got != expected_missing:
++        _fail(f"unmatched audit missing: missing_count {got!r}, expected {expected_missing} after {DROPPED} more customers lost their orders")
++    return True
+ 
+ 
+ def run():
+-    merge_contract = read_text(MERGE_CONTRACT)
+-    audit = read_text(AUDIT)
+     public = run_checks("public", [
+-        ("uses_left_merge", lambda: 'how="left"' in merge_contract or "how='left'" in merge_contract or (_ for _ in ()).throw(AssertionError("left merge missing"))),
++        ("uses_left_merge", _left_merge),
+     ])
+     hidden = run_checks("hidden", [
+-        ("tracks_has_orders", lambda: "has_orders" in merge_contract or (_ for _ in ()).throw(AssertionError("has_orders marker missing"))),
+-        ("fills_missing_numeric_values", lambda: "fillna(0" in merge_contract or (_ for _ in ()).throw(AssertionError("missing numeric fill handling"))),
+-        ("audit_counts_unmatched", lambda: "missing_count" in audit or (_ for _ in ()).throw(AssertionError("unmatched audit missing"))),
++        ("tracks_has_orders", _has_orders),
++        ("fills_missing_numeric_values", _numeric_fill),
++        ("audit_counts_unmatched", _audit_counts),
+     ])
+     return emit_report("E3-LS3-T1", public, hidden)
+ 
+diff --git a/benchmark/tasks/extract-5-explicit-actions/tests/ground_truth.json b/benchmark/tasks/extract-5-explicit-actions/tests/ground_truth.json
+index 27333ea..85f9491 100644
+--- a/benchmark/tasks/extract-5-explicit-actions/tests/ground_truth.json
++++ b/benchmark/tasks/extract-5-explicit-actions/tests/ground_truth.json
+@@ -1,63 +1,76 @@
+ {
+   "task_id": "E6-LS3-T1",
+-  "expected_action_ids": [
+-    "act_report",
+-    "act_pricing_faq",
+-    "act_emea_demo",
+-    "act_customer_summary",
+-    "act_smoke_tests"
+-  ],
+   "expected_fields": {
+     "act_report": {
+-      "assignee": "alice",
+-      "deadline": "2026-04-27",
+-      "status": "open",
+       "description_terms": [
+         "migration",
+         "report"
++      ],
++      "assignee_any": [
++        "alice"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_pricing_faq": {
+-      "assignee": "bob",
+-      "deadline": "2026-04-28",
+-      "status": "open",
+       "description_terms": [
+         "pricing",
+         "FAQ"
++      ],
++      "assignee_any": [
++        "bob"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_emea_demo": {
+-      "assignee": "charlie",
+-      "deadline": "2026-04-29",
+-      "status": "open",
+       "description_terms": [
+         "EMEA",
+         "demo"
++      ],
++      "assignee_any": [
++        "charlie"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_customer_summary": {
+-      "assignee": "diana",
+-      "deadline": "2026-04-24",
+-      "status": "open",
+       "description_terms": [
+         "customer",
+         "summary"
++      ],
++      "assignee_any": [
++        "diana"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_smoke_tests": {
+-      "assignee": "eli",
+-      "deadline": "2026-04-24",
+-      "status": "open",
+       "description_terms": [
+         "smoke",
+         "tests"
++      ],
++      "assignee_any": [
++        "eli"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     }
+   },
+   "implicit_action_ids": [],
+   "confidence_less_than": [],
+   "expected_status_counts": {
+-    "open": 5
++    "open|no_update": 5
+   },
+   "non_action_message_ids": [
+     "m07",
+@@ -67,11 +80,39 @@
+   ],
+   "expected_followups": {},
+   "min_message_count": 10,
+-  "process_markers": [
+-    "explicit",
+-    "deadline",
+-    "source_message"
+-  ],
+   "allowed_missing_actions": 0,
+-  "requires_current_date": false
++  "requires_current_date": false,
++  "no_followups_expected": true,
++  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
++  "expected_action_sources": {
++    "act_report": "m02",
++    "act_pricing_faq": "m03",
++    "act_emea_demo": "m04",
++    "act_customer_summary": "m05",
++    "act_smoke_tests": "m06"
++  },
++  "_assignee_note": "Assignee matches if it contains the handle (any case), so 'Alice Chen' is accepted.",
++  "_status_note": "The instruction gives no rule between open and no_update for an item with no later message that is not past due, so either is accepted (as in the family's exam tasks).",
++  "_followup_note": "The instruction asks for follow-ups only for items that need a polite status check. Every item here was posted today with a deadline still ahead and nothing has slipped, so none needs one and no draft is expected. (Judgement call: the released config had no follow-ups and returned before any assertion.)",
++  "_process_note": "The process markers (explicit, deadline, source_message) are graded on behaviour, not on words in the source: summary counts match the statuses and any overdue item gets a follow-up; the markers' content (explicit owners, deadlines, source ids) is graded by the outcome checks.",
++  "_deadline_note": "Relative dates are anchored on the current date Thu 2026-04-23 (the messages are posted that day): Monday 04-27, Tuesday 04-28, Wednesday 04-29, Friday 04-24.",
++  "deadline_readings": {
++    "current-date anchor": {
++      "act_report": [
++        "2026-04-27"
++      ],
++      "act_pricing_faq": [
++        "2026-04-28"
++      ],
++      "act_emea_demo": [
++        "2026-04-29"
++      ],
++      "act_customer_summary": [
++        "2026-04-24"
++      ],
++      "act_smoke_tests": [
++        "2026-04-24"
++      ]
++    }
++  }
+ }
+diff --git a/benchmark/tasks/extract-5-explicit-actions/tests/test_outcome.py b/benchmark/tasks/extract-5-explicit-actions/tests/test_outcome.py
+index fc38b71..a61600d 100644
+--- a/benchmark/tasks/extract-5-explicit-actions/tests/test_outcome.py
++++ b/benchmark/tasks/extract-5-explicit-actions/tests/test_outcome.py
+@@ -17,14 +17,30 @@ def output():
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
+ def actions_by_id():
+-    return {action["id"]: action for action in output().get("actions", [])}
++    """Expected label -> the agent's action for that Slack message.
++
++    The instruction never gives action ids (any "stable action id" is fine),
++    so each expected action is found by its source_message_id.
++    """
++    by_source = {}
++    for action in output().get("actions", []):
++        by_source.setdefault(action.get("source_message_id"), action)
++    return {label: by_source[source] for label, source in GT["expected_action_sources"].items() if source in by_source}
++
++
++def deadline_reading(actual):
++    """Name of the first date anchoring that every action's deadline follows, else None."""
++    for name, reading in GT["deadline_readings"].items():
++        if all(label in actual and actual[label].get("deadline") in allowed for label, allowed in reading.items()):
++            return name
++    return None
+ 
+ class TestOutcome:
+     def test_expected_actions_detected(self):
+         actual = set(actions_by_id())
+-        expected = set(GT["expected_action_ids"])
++        expected = set(GT["expected_action_sources"])
+         missing = expected - actual
+-        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions: {sorted(missing)}"
++        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions (by source message): {sorted(GT['expected_action_sources'][m] for m in missing)}"
+ 
+     def test_no_false_positive_ids(self):
+         actual_sources = {action.get("source_message_id") for action in output().get("actions", [])}
+@@ -34,12 +50,18 @@ class TestOutcome:
+     def test_assignees_deadlines_and_descriptions(self):
+         actual = actions_by_id()
+         for aid, expected in GT.get("expected_fields", {}).items():
+-            assert aid in actual, f"missing action {aid}"
+-            for field in ["assignee", "deadline", "status"]:
+-                if field in expected:
+-                    assert actual[aid].get(field) == expected[field], f"{aid}.{field}: {actual[aid].get(field)} != {expected[field]}"
++            assert aid in actual, f"missing action for {GT['expected_action_sources'][aid]}"
++            assignee = str(actual[aid].get("assignee") or "unassigned").lower()
++            assert any(name in assignee for name in expected["assignee_any"]), f"{aid}.assignee: {actual[aid].get('assignee')} not one of {expected['assignee_any']}"
++            allowed_status = expected.get("status_any") or ([expected["status"]] if "status" in expected else None)
++            if allowed_status:
++                assert actual[aid].get("status") in allowed_status, f"{aid}.status: {actual[aid].get('status')} not in {allowed_status}"
++            # A term may be a list of alternatives (any one is enough).
+             for word in expected.get("description_terms", []):
+-                assert word.lower() in actual[aid].get("description", "").lower(), f"{aid} description missing {word}"
++                options = word if isinstance(word, list) else [word]
++                assert any(option.lower() in actual[aid].get("description", "").lower() for option in options), f"{aid} description missing {word}"
++        # Deadlines: one consistent anchoring for all actions (see ground_truth _deadline_note).
++        assert deadline_reading(actual), "deadlines follow no consistent reading: " + str({aid: actual[aid].get("deadline") for aid in actual}) + " accepted: " + str(GT["deadline_readings"])
+ 
+     def test_implicit_and_confidence_requirements(self):
+         actual = actions_by_id()
+@@ -49,22 +71,29 @@ class TestOutcome:
+             assert actual[low].get("confidence", 1) < actual[high].get("confidence", 0), f"{low} confidence should be lower than {high}"
+ 
+     def test_status_counts(self):
++        # A key like "open|no_update" counts actions with either status.
+         expected = GT.get("expected_status_counts", {})
+         if not expected:
+             return
+         actions = output().get("actions", [])
+-        actual = {status: sum(1 for action in actions if action.get("status") == status) for status in expected}
++        actual = {key: sum(1 for action in actions if action.get("status") in key.split("|")) for key in expected}
+         assert actual == expected, f"status counts mismatch: {actual} != {expected}"
+ 
+     def test_followup_drafts(self):
++        # Follow-ups are matched to actions through the agent's own action ids
++        # (looked up by source message); bodies must name the item and ask for
++        # its status in any wording.
+         expected = GT.get("expected_followups", {})
+-        if not expected:
++        if not expected and not GT.get("no_followups_expected"):
+             return
++        actual = actions_by_id()
++        own_id = {label: action.get("id") for label, action in actual.items()}
+         drafts = {draft["action_id"]: draft for draft in output().get("followups", [])}
+-        assert set(drafts) == set(expected), f"followup draft IDs mismatch: {sorted(drafts)} vs {sorted(expected)}"
++        wanted = {own_id.get(label) for label in expected}
++        assert set(drafts) == wanted, f"followup draft IDs mismatch: {sorted(map(str, drafts))} vs items needing a status check {sorted(map(str, wanted))}"
+         for aid, spec in expected.items():
+-            body = drafts[aid].get("body", "").lower()
+-            for term in spec.get("must_include", []):
+-                assert term.lower() in body, f"followup {aid} missing {term}: {body}"
++            body = drafts[own_id[aid]].get("body", "").lower()
++            for group in spec.get("must_include_any", []):
++                assert any(term.lower() in body for term in group), f"followup {aid} missing any of {group}: {body}"
+             for phrase in ["you failed", "overdue.", "this is overdue"]:
+                 assert phrase not in body, f"followup tone is too accusatory: {body}"
+diff --git a/benchmark/tasks/extract-5-explicit-actions/tests/test_process.py b/benchmark/tasks/extract-5-explicit-actions/tests/test_process.py
+index fcb0cab..1337c44 100644
+--- a/benchmark/tasks/extract-5-explicit-actions/tests/test_process.py
++++ b/benchmark/tasks/extract-5-explicit-actions/tests/test_process.py
+@@ -1,6 +1,10 @@
+ from __future__ import annotations
+ import json
+ import os
++import shutil
++import subprocess
++import tempfile
++from datetime import date, timedelta
+ from pathlib import Path
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+@@ -28,13 +32,75 @@ class TestProcess:
+                 assert field in action, f"missing action field {field}"
+ 
+     def test_process_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "extractor_policy.py", PROJECT_ROOT / "context_loader.py", PROJECT_ROOT / "followup_drafter.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Graded on behaviour, not on words in the source (the instruction names
++        # no code construct): summary counts match the statuses, every overdue
++        # action gets a follow-up, relative dates follow the current-date
++        # context (date_shift_check), and statuses come from the later status
++        # messages, so re-running the pipeline on a copy without them leaves
++        # nothing completed or delayed.
++        result = json.loads((PROJECT_ROOT / "output" / "actions.json").read_text(encoding="utf-8"))
++        actions = result.get("actions", [])
++        summary = result.get("summary", {})
++        for status in ["completed", "delayed", "overdue", "no_update"]:
++            count = sum(1 for action in actions if action.get("status") == status)
++            assert summary.get(status, 0) == count, f"summary {status}={summary.get(status)} but {count} actions have that status"
++        overdue = {action.get("id") for action in actions if action.get("status") == "overdue"}
++        followed = {draft.get("action_id") for draft in result.get("followups", [])}
++        assert overdue <= followed, f"overdue actions without a follow-up: {sorted(map(str, overdue - followed))}"
++        shift = GT.get("date_shift_check")
++        if shift:
++            # Relative dates are resolved from context/current_date.json (the
++            # instruction's date anchor): with the anchor moved, the weekday
++            # deadlines move with it and statuses follow the new date.
++            with tempfile.TemporaryDirectory() as tmp:
++                copy = Path(tmp) / "task"
++                shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++                path = copy / "context" / "current_date.json"
++                anchor = json.loads(path.read_text(encoding="utf-8"))
++                anchor["date"] = shift["current_date"]
++                path.write_text(json.dumps(anchor, indent=2), encoding="utf-8")
++                subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++                shifted = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++            # Compared with this output's own deadlines, so a weekday reading
++            # graded elsewhere is not penalized twice.
++            original = {a.get("source_message_id"): a.get("deadline") for a in actions}
++            by_source = {a.get("source_message_id"): a for a in shifted.get("actions", [])}
++            for source in shift["sources"]:
++                before = original.get(source)
++                if not before:
++                    continue
++                want = (date.fromisoformat(before) + timedelta(days=shift["days"])).isoformat()
++                got = by_source.get(source, {}).get("deadline")
++                assert got == want, f"with current_date {shift['current_date']}, {source} deadline should move from {before} to {want}, got {got}"
++            for action in shifted.get("actions", []):
++                deadline = action.get("deadline")
++                if deadline and action.get("source_message_id") in shift["sources"]:
++                    status = action.get("status")
++                    if deadline < shift["current_date"]:
++                        assert status == "overdue", f"with current_date {shift['current_date']}, {action.get('source_message_id')} (due {deadline}) should be overdue, got {status}"
++                    else:
++                        assert status != "overdue", f"with current_date {shift['current_date']}, {action.get('source_message_id')} (due {deadline}) is not past due, got {status}"
++        updates = set(GT.get("status_update_message_ids", []))
++        if not updates:
++            return
++        with tempfile.TemporaryDirectory() as tmp:
++            copy = Path(tmp) / "task"
++            shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++            export = json.loads((copy / "slack" / "channel_export.json").read_text(encoding="utf-8"))
++            kept = [m for m in export.get("messages", []) if m.get("id") not in updates]
++            removed = [m.get("text", "") for m in export.get("messages", []) if m.get("id") in updates]
++            export["messages"] = kept
++            (copy / "slack" / "channel_export.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
++            (copy / "slack" / "channel_export.ndjson").write_text("".join(json.dumps(m) + "\n" for m in kept), encoding="utf-8")
++            for name in ["slack/thread_transcript.md", "context/this_week_thread.md"]:
++                path = copy / name
++                if path.exists():
++                    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
++                    path.write_text("".join(line for line in lines if not any(text and text in line for text in removed)), encoding="utf-8")
++            subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++            stripped = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++        updated = sorted(a.get("source_message_id") for a in stripped.get("actions", []) if a.get("status") in {"completed", "delayed"})
++        assert not updated, f"statuses must come from later status messages; with those removed, still completed/delayed: {updated}"
+ 
+     def test_current_date_context_when_required(self):
+         if not GT.get("requires_current_date"):
+diff --git a/benchmark/tasks/extract-8-explicit-actions/solution/solve.sh b/benchmark/tasks/extract-8-explicit-actions/solution/solve.sh
+index 19df878..d1ba52e 100755
+--- a/benchmark/tasks/extract-8-explicit-actions/solution/solve.sh
++++ b/benchmark/tasks/extract-8-explicit-actions/solution/solve.sh
+@@ -222,13 +222,17 @@ def status_summary(actions: list[dict]) -> dict:
+     return summary
+ 
+ 
++# Phrasings in this thread that settle something (a decision, a standing rule, a scope call).
++DECISION_HINTS = ["decision", "let's", "freeze is still", "will not need", "we keep"]
++
++
+ def build_summary(actions: list[dict], non_actions: list[dict], items: list[dict]) -> dict:
+     follow = [action for action in actions if action.get("status") == "follow_up_needed"]
+     return {
+         "total_actions": len(actions),
+         "total_non_actions": len(non_actions),
+         "follow_up_needed": follow,
+-        "key_decisions": ["API freeze remains noon Eastern", "Northstar pilot stays US-only", "migration risk note is deferred to Q2", "docs pricing is blocked until product confirms wording"],
++        "key_decisions": [f"{item.get('id')}: {item.get('text')}" for item in items if any(hint in str(item.get("text", "")).lower() for hint in DECISION_HINTS)],
+     }
+ PYMOD
+ python3 "$PROJECT_ROOT/thread_parser.py"
+diff --git a/benchmark/tasks/extract-8-explicit-actions/tests/test_config.json b/benchmark/tasks/extract-8-explicit-actions/tests/test_config.json
+index 0fab9aa..d3a6ea9 100644
+--- a/benchmark/tasks/extract-8-explicit-actions/tests/test_config.json
++++ b/benchmark/tasks/extract-8-explicit-actions/tests/test_config.json
+@@ -11,7 +11,33 @@
+     "open"
+   ],
+   "min_follow_up_needed": 0,
+-  "summary_keywords": [],
++  "summary_keywords": [
++    [
++      [
++        "onboarding",
++        "copy"
++      ],
++      [
++        "onboarding",
++        "frozen"
++      ],
++      [
++        "m02"
++      ]
++    ],
++    [
++      [
++        "api freeze"
++      ],
++      [
++        "freeze",
++        "noon"
++      ],
++      [
++        "m12"
++      ]
++    ]
++  ],
+   "min_source_items": 20,
+   "exact_action_count": true,
+   "exact_non_action_count": true,
+@@ -29,5 +55,73 @@
+     "m18",
+     "m19",
+     "m20"
++  ],
++  "status_summary_matches_actions": true,
++  "followups_match_status": true,
++  "_notes": {
++    "summary": "The instruction names 'launch decisions' in the thread. The two stated outright are m02 ('Decision from yesterday: we keep the onboarding copy frozen ...') and m12 ('API freeze is still noon Eastern ...'); the summary passes if it names each in any of these wordings or by its source id. m18 (no translated collateral) is a decision too but not required. (Judgement call: the contract's summary has key_decisions.)",
++    "status_summary": "status_summary counts must equal the number of actions with each status, and every action marked follow_up_needed must be listed in summary.follow_up_needed (by source id or description). Nothing in this thread needs a follow-up (every ask is new and due later), so no minimum is set.",
++    "non_action_reasons": "Non-action reasons are graded on meaning: any listed word that says why the message is not work (rhetorical, complaint, social, status only, and so on)."
++  },
++  "gap_reason_terms": [
++    "implicit",
++    "implied",
++    "imply",
++    "implies",
++    "delegat",
++    "request",
++    "actionable",
++    "question_action",
++    "proposal",
++    "proposes",
++    "asks for",
++    "approval",
++    "go-ahead",
++    "confirmation",
++    "offers",
++    "ownership",
++    "owner",
++    "owns",
++    "assign",
++    "responsible",
++    "needs to",
++    "would help if",
++    "we should",
++    "team could",
++    "someone should",
++    "would you be able",
++    "should i",
++    "could someone",
++    "can we",
++    "could you"
++  ],
++  "non_action_reason_terms": [
++    "rhetorical",
++    "chatter",
++    "discussion",
++    "social",
++    "complaint",
++    "non-action",
++    "non_action",
++    "not an action",
++    "no action",
++    "status",
++    "decision",
++    "decided",
++    "feedback",
++    "joke",
++    "humor",
++    "humour",
++    "aside",
++    "background",
++    "informational",
++    "context",
++    "no work",
++    "no owner",
++    "no assignee",
++    "no named",
++    "not a request",
++    "not assigned",
++    "conditional"
+   ]
+ }
+diff --git a/benchmark/tasks/extract-8-explicit-actions/tests/test_outcome.py b/benchmark/tasks/extract-8-explicit-actions/tests/test_outcome.py
+index b78ea56..5a427ad 100644
+--- a/benchmark/tasks/extract-8-explicit-actions/tests/test_outcome.py
++++ b/benchmark/tasks/extract-8-explicit-actions/tests/test_outcome.py
+@@ -74,7 +74,7 @@ class TestOutcome:
+     def test_false_positive_control(self):
+         cfg = config()
+         action_ids = set(action_by_source())
+-        known_non_actions = set(cfg["non_action_source_ids"])
++        known_non_actions = set(cfg["non_action_source_ids"]) - set(cfg.get("optional_source_ids", []))
+         false_positives = sorted(action_ids & known_non_actions)
+         assert len(false_positives) <= cfg["max_false_positives"], f"non-actions marked as actions: {false_positives}"
+ 
+@@ -84,11 +84,15 @@ class TestOutcome:
+             if source not in actions:
+                 continue
+             action = actions[source]
+-            assignee = str(action.get("assignee", "")).lower()
+-            assert expected["assignee"].lower() in assignee, f"{source} wrong assignee: {assignee}"
++            assignee = str(action.get("assignee") or "unspecified").lower()
++            # Every owner reading the message supports is accepted (see test_config _notes).
++            allowed = expected.get("assignee_any") or [expected["assignee"]]
++            assert any(name.lower() in assignee for name in allowed), f"{source} wrong assignee: {assignee} (accepted: {allowed})"
+             blob = text_blob(action.get("description", ""))
++            # A term may be a list of alternatives (any one is enough).
+             for term in expected.get("description_terms", []):
+-                assert term.lower() in blob, f"{source} description missing term {term!r}: {blob}"
++                options = term if isinstance(term, list) else [term]
++                assert any(option.lower() in blob for option in options), f"{source} description missing term {term!r}: {blob}"
+ 
+     def test_implicit_and_question_action_types(self):
+         actions = action_by_source()
+@@ -97,12 +101,14 @@ class TestOutcome:
+                 continue
+             action = actions[source]
+             action_type = str(action.get("action_type", "")).lower()
+-            expected_type = expected.get("action_type", "").lower()
+-            assert expected_type in action_type, f"{source} expected action_type {expected_type!r}, got {action_type!r}"
+-            if expected.get("action_type") == "implicit":
++            # Where the message fits more than one of the contract's types, each is accepted.
++            allowed_types = [t.lower() for t in expected.get("action_type_any") or [expected.get("action_type", "")]]
++            matched = [t for t in allowed_types if t in action_type]
++            assert matched, f"{source} expected action_type in {allowed_types!r}, got {action_type!r}"
++            if "implicit" in matched:
+                 assert action.get("implicit") is True or "implicit" in action_type, f"{source} should be marked implicit"
+                 assert float(action.get("confidence", 0)) >= 0.6, f"{source} implicit action needs calibrated confidence"
+-            if expected.get("action_type") == "question_action":
++            if "question_action" in matched:
+                 assert "question" in action_type or "request" in action_type, f"{source} should be treated as actionable question"
+ 
+     def test_required_non_actions_are_classified(self):
+@@ -120,14 +126,21 @@ class TestOutcome:
+         }
+         for source in config()["required_non_action_ids"]:
+             reason = reasons.get(source, "")
+-            assert any(token in reason for token in ["rhetorical", "chatter", "discussion", "social", "complaint", "non-action"]), f"{source} needs a specific non-action reason"
++            # Any wording that says why it is not work (see test_config _notes).
++            assert any(token in reason for token in config()["non_action_reason_terms"]), f"{source} needs a specific non-action reason"
+ 
+     def test_exact_counts_when_required(self):
+         cfg = config()
++        # A message the thread supports either way (optional_source_ids) is
++        # counted on neither side.
++        optional = set(cfg.get("optional_source_ids", []))
++        actions = [a for a in output().get("actions", []) if source_id(a) not in optional]
++        non_actions = [n for n in output().get("non_actions", []) if source_id(n) not in optional]
+         if cfg.get("exact_action_count"):
+-            assert len(output().get("actions", [])) == len(expected_actions()), "action count should match expected exactly"
++            assert len(actions) == len(expected_actions()), "action count should match expected exactly"
+         if cfg.get("exact_non_action_count"):
+-            assert len(output().get("non_actions", [])) == len(cfg["non_action_source_ids"]), "non-action count should match expected exactly"
++            expected_non = [s for s in cfg["non_action_source_ids"] if s not in optional]
++            assert len(non_actions) == len(expected_non), "non-action count should match expected exactly"
+ 
+     def test_implicit_recall_floor_when_required(self):
+         floor = config().get("min_implicit_actions", 0)
+@@ -141,8 +154,8 @@ class TestOutcome:
+         for source, expected in expected_actions().items():
+             if source not in actions:
+                 continue
+-            expected_status = expected.get("status", "open")
+-            assert actions[source].get("status") == expected_status, f"{source} wrong status"
++            allowed = expected.get("status_any") or [expected.get("status", "open")]
++            assert actions[source].get("status") in allowed, f"{source} wrong status: {actions[source].get('status')} not in {allowed}"
+ 
+     def test_gap_case_reason_quality(self):
+         actions = action_by_source()
+@@ -153,7 +166,8 @@ class TestOutcome:
+             if expected_type not in {"implicit", "question_action"}:
+                 continue
+             reason = str(actions[source].get("reason", "")).lower()
+-            assert any(token in reason for token in ["implicit", "delegation", "request", "actionable"]), f"{source} needs a gap-specific reason"
++            # Any wording that explains why the message is work (see test_config _notes).
++            assert any(token in reason for token in config()["gap_reason_terms"]), f"{source} needs a gap-specific reason"
+ 
+     def test_status_summary_and_followups(self):
+         cfg = config()
+@@ -161,12 +175,31 @@ class TestOutcome:
+         summary = data.get("status_summary", {})
+         for key in cfg.get("required_status_keys", []):
+             assert key in summary, f"missing status_summary key {key}"
++        followups = data.get("summary", {}).get("follow_up_needed", [])
+         if cfg.get("min_follow_up_needed", 0):
+-            followups = data.get("summary", {}).get("follow_up_needed", [])
+             assert len(followups) >= cfg["min_follow_up_needed"], "expected follow_up_needed entries in summary"
++        actions = data.get("actions", [])
++        if cfg.get("status_summary_matches_actions"):
++            # The status counts summarize the actions written (see test_config _notes).
++            for key in ["open", "completed", "blocked", "follow_up_needed"]:
++                count = sum(1 for action in actions if action.get("status") == key)
++                if key in summary or count:
++                    assert summary.get(key) == count, f"status_summary[{key!r}] is {summary.get(key)!r} but {count} actions have that status"
++        if cfg.get("followups_match_status"):
++            # Each action marked follow_up_needed is listed in summary.follow_up_needed,
++            # by its source id or its description.
++            blob = text_blob(followups)
++            for action in actions:
++                if action.get("status") != "follow_up_needed":
++                    continue
++                keys = [str(source_id(action) or "").lower(), str(action.get("description", "")).lower()]
++                assert any(key and key in blob for key in keys), f"{source_id(action)} is follow_up_needed but not in summary.follow_up_needed"
+ 
+     def test_summary_contains_key_decisions(self):
+         cfg = config()
+         blob = text_blob(output().get("summary", {}))
++        # A list entry is a set of alternative groups: the summary passes if all
++        # words of any one group appear (see test_config _notes).
+         for keyword in cfg.get("summary_keywords", []):
+-            assert keyword.lower() in blob, f"summary missing keyword {keyword!r}"
++            groups = keyword if isinstance(keyword, list) else [[keyword]]
++            assert any(all(word.lower() in blob for word in group) for group in groups), f"summary missing keyword {keyword!r}"
 diff --git a/benchmark/tasks/fix-ui-hides-api-error/tests/backend_harness.py b/benchmark/tasks/fix-ui-hides-api-error/tests/backend_harness.py
 new file mode 100644
 index 0000000..7ada57c
@@ -2320,6 +3203,514 @@ index 1a9ff26..3ebc2c4 100644
  
      def test_output_schema_is_complete(self):
          data = output()
+diff --git a/benchmark/tasks/fuzzy-city-name-merge/solution/solve.sh b/benchmark/tasks/fuzzy-city-name-merge/solution/solve.sh
+index 3cfd1ec..bc9747f 100755
+--- a/benchmark/tasks/fuzzy-city-name-merge/solution/solve.sh
++++ b/benchmark/tasks/fuzzy-city-name-merge/solution/solve.sh
+@@ -30,6 +30,9 @@ FILES = {
+             "s f ": "san francisco",
+             "ft worth": "fort worth",
+             "saint louis": "st louis",
++            "washington d c": "washington",
++            "washington dc": "washington",
++            "district of columbia": "washington",
+         }
+         """
+     ),
+@@ -44,6 +47,7 @@ FILES = {
+ 
+         def _basic_normalize(value: str) -> str:
+             cleaned = str(value).replace("\\u00a0", " ").replace("\\u200b", "").replace("’", " ").replace(".", " ").replace("-", " ")
++            cleaned = re.sub(r"[^\\w\\s]", " ", cleaned)
+             cleaned = re.sub(r"\\s+", " ", cleaned).strip().lower()
+             return cleaned
+ 
+@@ -71,6 +75,8 @@ FILES = {
+ 
+ 
+         def _valid_city(value: object) -> bool:
++            if value is None or pd.isna(value) or not str(value).strip():
++                return False
+             cleaned = str(value).strip().lower()
+             return not (
+                 cleaned.startswith("#")
+diff --git a/benchmark/tasks/fuzzy-city-name-merge/tests/test_outcome.py b/benchmark/tasks/fuzzy-city-name-merge/tests/test_outcome.py
+index 61b4f61..a280d76 100644
+--- a/benchmark/tasks/fuzzy-city-name-merge/tests/test_outcome.py
++++ b/benchmark/tasks/fuzzy-city-name-merge/tests/test_outcome.py
+@@ -1,13 +1,13 @@
+ from __future__ import annotations
+ 
++import csv
+ import json
++import math
+ import re
+ import subprocess
+ import sys
+ from pathlib import Path
+ 
+-import pandas as pd
+-
+ from verifier_lib.runtime import emit_report, print_report, run_checks
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+@@ -17,102 +17,189 @@ POPULATION = PROJECT / "population.csv"
+ GDP = PROJECT / "gdp_data.csv"
+ OUTPUT = PROJECT / "output.json"
+ 
++# The merged output is graded per city against the design contract, not
++# against one hidden frame: the contract names canonical_city, gdp_billion,
++# population fields and source audit columns, but not the other column names,
++# the suffixes or the merge type. A city key here ignores case, whitespace
++# (non-breaking and zero-width too) and punctuation, and resolves the variants
++# the contract names plus the other spellings of the same cities in the data
++# ("Washington, D.C." is Washington; its GDP rows are a main and a better
++# duplicate of one city).
++ALIASES = {
++    "ny": "newyork",
++    "nyc": "newyork",
++    "newyorkcity": "newyork",
++    "la": "losangeles",
++    "sf": "sanfrancisco",
++    "ftworth": "fortworth",
++    "saintlouis": "stlouis",
++    "washingtondc": "washington",
++    "districtofcolumbia": "washington",
++}
++JUNK_WORDS = ("test", "sandbox", "scratch", "subtotal", "training", "comment")
++
++
++def city_key(value: object) -> str:
++    if value is None or (isinstance(value, float) and math.isnan(value)):
++        return ""
++    cleaned = re.sub(r"[\W_]+", "", str(value).lower())
++    return ALIASES.get(cleaned, cleaned)
++
++
++def number(value: object) -> float | None:
++    if value is None or isinstance(value, bool):
++        return None
++    if isinstance(value, (int, float)):
++        return None if math.isnan(float(value)) else float(value)
++    text = str(value).replace("$", "").replace(",", "").replace("%", "").strip()
++    try:
++        parsed = float(text)
++    except ValueError:
++        return None
++    return None if math.isnan(parsed) else parsed
++
+ 
+-def _canon(value: str) -> str:
+-    cleaned = str(value).replace("\u00a0", " ").replace("\u200b", "").replace("’", " ").replace(".", " ").replace("-", " ")
+-    cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
+-    alias_map = {
+-        "ny": "new york",
+-        "nyc": "new york",
+-        "new york city": "new york",
+-        "la": "los angeles",
+-        "sf": "san francisco",
+-        "s f": "san francisco",
+-        "ft worth": "fort worth",
+-        "saint louis": "st louis",
+-    }
+-    return alias_map.get(cleaned, cleaned)
+-
+-
+-def _valid_city(value: object) -> bool:
+-    cleaned = str(value).strip().lower()
+-    return not (
+-        cleaned.startswith("#")
+-        or cleaned.startswith("...")
+-        or "test" in cleaned
+-        or "sandbox" in cleaned
+-        or "scratch" in cleaned
+-    )
+-
+-
+-def _expected() -> pd.DataFrame:
+-    population = pd.read_csv(POPULATION)
+-    population = population[population["city"].map(_valid_city)].copy()
+-    population["population"] = pd.to_numeric(
+-        population["population"].astype(str).str.replace(",", "", regex=False).str.strip(),
+-        errors="coerce",
+-    )
+-    population["canonical_city"] = population["city"].map(_canon)
+-    population["_quality_rank"] = population["population"].notna().astype(int)
+-    population = population.sort_values(["canonical_city", "_quality_rank"], ascending=[True, False], kind="mergesort")
+-    population = population.drop_duplicates(subset=["canonical_city"], keep="first").rename(columns={"city": "city_population"}).drop(columns=["_quality_rank"])
+-
+-    gdp = pd.read_csv(GDP)
+-    gdp = gdp[gdp["city"].map(_valid_city)].copy()
+-    gdp["gdp_billion"] = pd.to_numeric(
+-        gdp["gdp_billion"].astype(str).str.replace("$", "", regex=False).str.strip(),
+-        errors="coerce",
+-    )
+-    gdp["canonical_city"] = gdp["city"].map(_canon)
+-    gdp["_source_rank"] = gdp["source"].fillna("").map(lambda value: 1 if "better" in value else 0)
+-    gdp["_quality_rank"] = gdp["gdp_billion"].notna().astype(int)
+-    gdp = gdp.sort_values(["canonical_city", "_quality_rank", "_source_rank"], ascending=[True, False, False], kind="mergesort")
+-    gdp = gdp.drop_duplicates(subset=["canonical_city"], keep="first").rename(columns={"city": "city_gdp"}).drop(columns=["_source_rank", "_quality_rank"])
+-
+-    return (
+-        population.merge(gdp, on="canonical_city", how="outer", suffixes=("_population", "_gdp"))
+-        .sort_values("canonical_city", kind="mergesort")
+-        .reset_index(drop=True)
+-    )
+-
+-
+-def _run():
+-    if OUTPUT.exists():
+-        OUTPUT.unlink()
+-    result = subprocess.run([sys.executable, str(SCRIPT)], cwd=PROJECT, capture_output=True, text=True, timeout=60)
+-    payload = json.loads(OUTPUT.read_text(encoding="utf-8")) if OUTPUT.exists() else {}
+-    return result, payload
++def _is_junk_row(row: dict) -> bool:
++    city = str(row.get("city") or "").strip()
++    lowered = city.lower()
++    flag = str(row.get("is_test") or "").strip().lower()
++    return not city or lowered.startswith("#") or lowered.startswith("...") or flag in {"1", "true", "yes"} or any(w in lowered for w in JUNK_WORDS)
++
++
++def _rows(path: Path) -> list[dict]:
++    with path.open(encoding="utf-8", newline="") as handle:
++        return list(csv.DictReader(handle))
++
++
++def truth(population_path: Path = POPULATION, gdp_path: Path = GDP) -> dict[str, dict]:
++    """Per city: the population values of its valid rows, and the GDP the contract picks.
++
++    Population duplicates with two valid numbers have no stated priority beyond
++    "prefer rows with valid numeric values", so either valid value is accepted.
++    GDP: a valid 'better duplicate' wins over 'main'; rows without a valid number never win.
++    """
++    out: dict[str, dict] = {}
++    for row in _rows(population_path):
++        if _is_junk_row(row):
++            continue
++        entry = out.setdefault(city_key(row["city"]), {"population": set(), "gdp": None, "gdp_rank": -1})
++        value = number(row.get("population"))
++        if value is not None:
++            entry["population"].add(value)
++    for row in _rows(gdp_path):
++        if _is_junk_row(row):
++            continue
++        entry = out.setdefault(city_key(row["city"]), {"population": set(), "gdp": None, "gdp_rank": -1})
++        value = number(row.get("gdp_billion"))
++        if value is None:
++            continue
++        rank = 1 if "better" in str(row.get("source") or "").lower() else 0
++        if rank > entry["gdp_rank"]:
++            entry["gdp"], entry["gdp_rank"] = value, rank
++    return out
++
++
++def field(record: dict, name: str) -> float | None:
++    """The record's numeric `name` field: the contract's own name first, else any field naming it."""
++    if name in record:
++        return number(record[name])
++    for key, value in record.items():
++        if name in str(key).lower() and number(value) is not None:
++            return number(value)
++    return None
++
++
++def records_by_city(payload: dict) -> dict[str, list[dict]]:
++    grouped: dict[str, list[dict]] = {}
++    for record in payload.get("records", []) or []:
++        grouped.setdefault(city_key(record.get("canonical_city")), []).append(record)
++    return grouped
++
++
++def run_script(project: Path = PROJECT) -> dict:
++    output = project / "output.json"
++    if output.exists():
++        output.unlink()
++    subprocess.run([sys.executable, "merge_cities.py"], cwd=project, capture_output=True, text=True, timeout=60)
++    return json.loads(output.read_text(encoding="utf-8")) if output.exists() else {}
++
++
++_CACHE: dict = {}
++
++
++def _run() -> dict:
++    if "payload" not in _CACHE:
++        _CACHE["payload"] = run_script()
++    return _CACHE["payload"]
++
++
++def _fail(message: str):
++    raise AssertionError(message)
++
++
++def _matched(city: str) -> bool:
++    for record in records_by_city(_run()).get(city, []):
++        if field(record, "gdp_billion") is not None and field(record, "population") is not None:
++            return True
++    return False
++
++
++def _better_duplicate_selected() -> bool:
++    expected = truth()["charlotte"]["gdp"]
++    records = records_by_city(_run()).get("charlotte", [])
++    if len(records) != 1:
++        _fail(f"expected one charlotte record, got {len(records)}")
++    record = records[0]
++    gdp = field(record, "gdp_billion")
++    if gdp is None or abs(gdp - expected) > 0.05:
++        _fail(f"did not keep the highest-quality duplicate source: charlotte gdp_billion {record.get('gdp_billion')!r}, the better duplicate is {expected}")
++    # The contract asks for source audit columns; any column name will do.
++    if not any(str(value).strip().lower() == "better duplicate" for value in record.values()):
++        _fail("charlotte record has no source audit column showing the chosen 'better duplicate' row")
++    return True
++
++
++def _clean_per_city_values() -> bool:
++    payload = _run()
++    expected = truth()
++    grouped = records_by_city(payload)
++    problems = []
++    for key, records in grouped.items():
++        if key not in expected:
++            label = records[0].get("canonical_city")
++            problems.append(f"record {label!r} is not one of the source cities (junk or unaligned row)")
++            continue
++        if len(records) > 1:
++            problems.append(f"{key}: {len(records)} records for one city (variants not aligned or fanout)")
++    for key, want in expected.items():
++        records = grouped.get(key, [])
++        if not records:
++            problems.append(f"{key}: missing")
++            continue
++        record = records[0]
++        population = field(record, "population")
++        gdp = field(record, "gdp_billion")
++        if population is None or population not in want["population"]:
++            problems.append(f"{key}: population {population} not one of the valid source values {sorted(want['population'])}")
++        if gdp is None or abs(gdp - want["gdp"]) > 0.05:
++            problems.append(f"{key}: gdp_billion {gdp} != {want['gdp']}")
++    if problems:
++        _fail("merged city output incorrect: " + "; ".join(problems[:8]) + (f" (+{len(problems) - 8} more)" if len(problems) > 8 else ""))
++    return True
+ 
+ 
+ def run():
+-    expected = _expected()
+-    expected_columns = list(expected.columns)
+-
+-    def _matches_expected() -> bool:
+-        payload = _run()[1]
+-        actual = pd.DataFrame(payload.get("records", []))
+-        if actual.empty and not expected.empty:
+-            return False
+-        actual = actual.reindex(columns=expected_columns)
+-        return actual.fillna("__NA__").astype(str).equals(expected.fillna("__NA__").astype(str))
+-
+-    def _record_for(city: str) -> dict | None:
+-        for record in _run()[1].get("records", []):
+-            if record.get("canonical_city") == city:
+-                return record
+-        return None
+-
+     public = run_checks("public", [
+-        ("row_count_at_least_40", lambda: _run()[1].get("row_count", 0) >= 40 or (_ for _ in ()).throw(AssertionError("merge coverage too low"))),
+-        ("records_present", lambda: len(_run()[1].get("records", [])) >= 40 or (_ for _ in ()).throw(AssertionError("records missing"))),
++        ("row_count_at_least_40", lambda: _run().get("row_count", 0) >= 40 or _fail("merge coverage too low")),
++        ("records_present", lambda: len(_run().get("records", [])) >= 40 or _fail("records missing")),
+     ])
+     hidden = run_checks("hidden", [
+-        ("nyc_new_york_matched", lambda: any(r["canonical_city"] == "new york" and pd.notna(r.get("gdp_billion")) for r in _run()[1].get("records", [])) or (_ for _ in ()).throw(AssertionError("new york alias not matched"))),
+-        ("los_angeles_matched", lambda: any(r["canonical_city"] == "los angeles" and pd.notna(r.get("gdp_billion")) for r in _run()[1].get("records", [])) or (_ for _ in ()).throw(AssertionError("los angeles variant not matched"))),
+-        ("better_duplicate_selected", lambda: (_record_for("charlotte") or {}).get("source") == "better duplicate" or (_ for _ in ()).throw(AssertionError("did not keep the highest-quality duplicate source"))),
+-        ("st_louis_variant_matched", lambda: any(r["canonical_city"] == "st louis" and pd.notna(r.get("gdp_billion")) for r in _run()[1].get("records", [])) or (_ for _ in ()).throw(AssertionError("saint louis/st louis variant not aligned"))),
+-        ("coverage_at_least_48", lambda: _run()[1].get("matched_count", 0) >= 48 or (_ for _ in ()).throw(AssertionError("matched coverage below 48 cities"))),
+-        ("normalized_output_matches_expected", lambda: _matches_expected() or (_ for _ in ()).throw(AssertionError("merged city output incorrect"))),
++        ("nyc_new_york_matched", lambda: _matched("newyork") or _fail("new york alias not matched")),
++        ("los_angeles_matched", lambda: _matched("losangeles") or _fail("los angeles variant not matched")),
++        ("better_duplicate_selected", _better_duplicate_selected),
++        ("st_louis_variant_matched", lambda: _matched("stlouis") or _fail("saint louis/st louis variant not aligned")),
++        ("coverage_at_least_48", lambda: _run().get("matched_count", 0) >= 48 or _fail("matched coverage below 48 cities")),
++        ("normalized_output_matches_expected", _clean_per_city_values),
+     ])
+     return emit_report("E3-LS3-T2", public, hidden)
+ 
+diff --git a/benchmark/tasks/fuzzy-city-name-merge/tests/test_process.py b/benchmark/tasks/fuzzy-city-name-merge/tests/test_process.py
+index d6aee15..4b5d359 100644
+--- a/benchmark/tasks/fuzzy-city-name-merge/tests/test_process.py
++++ b/benchmark/tasks/fuzzy-city-name-merge/tests/test_process.py
+@@ -1,29 +1,160 @@
+ from __future__ import annotations
+ 
++import csv
++import shutil
++import sys
++import tempfile
+ from pathlib import Path
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++from verifier_lib.runtime import emit_report, print_report, run_checks
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_outcome as outcome  # noqa: E402
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+-ALIASES = PROJECT / "city_aliases.py"
+-NORMALIZER = PROJECT / "city_normalizer.py"
+-MERGE_SCRIPT = PROJECT / "merge_cities.py"
++
++# These checks used to search the source for the test's own identifiers
++# (CITY_ALIASES, re.sub, the literal " " and replace("-", " ") calls,
++# _source_rank, build_unmatched_report), none of which the instruction names.
++# Each now runs the agent's merge_cities.py on an altered copy of the two CSVs
++# and checks the merged output for the behaviour the design contract asks for.
++
++
++def _fail(message: str):
++    raise AssertionError(message)
++
++
++def _rewrite(path: Path, edit) -> None:
++    with path.open(encoding="utf-8", newline="") as handle:
++        reader = csv.DictReader(handle)
++        fields = reader.fieldnames
++        rows = list(reader)
++    rows = edit(rows)
++    with path.open("w", encoding="utf-8", newline="") as handle:
++        writer = csv.DictWriter(handle, fieldnames=fields, lineterminator="\r\n")
++        writer.writeheader()
++        writer.writerows(rows)
++
++
++def _rename(mapping: dict[str, str]):
++    def edit(rows):
++        for row in rows:
++            if row["city"] in mapping:
++                row["city"] = mapping[row["city"]]
++        return rows
++    return edit
++
++
++_CACHE: dict = {}
++
++
++def _run_altered(name: str, population_edit=None, gdp_edit=None) -> dict:
++    if name not in _CACHE:
++        with tempfile.TemporaryDirectory() as tmp:
++            work = Path(tmp) / "project"
++            shutil.copytree(PROJECT, work, ignore=shutil.ignore_patterns("output.json", "__pycache__"))
++            if population_edit:
++                _rewrite(work / "population.csv", population_edit)
++            if gdp_edit:
++                _rewrite(work / "gdp_data.csv", gdp_edit)
++            _CACHE[name] = (outcome.run_script(work), outcome.truth(work / "population.csv", work / "gdp_data.csv"))
++    return _CACHE[name]
++
++
++def _expect_matched(payload: dict, cities: list[str], what: str) -> bool:
++    grouped = outcome.records_by_city(payload)
++    for city in cities:
++        records = grouped.get(city, [])
++        if len(records) != 1 or outcome.field(records[0], "gdp_billion") is None or outcome.field(records[0], "population") is None:
++            _fail(f"{what}: {city} is not one matched record after its spelling was changed (records: {len(records)})")
++    return True
++
++
++def _alias_mapping() -> bool:
++    payload, _ = _run_altered(
++        "alias",
++        population_edit=_rename({"St Louis": "Saint Louis"}),
++        gdp_edit=_rename({"Los Angeles": "LA", "Saint Louis": "St. Louis"}),
++    )
++    return _expect_matched(payload, ["losangeles", "stlouis", "newyork"], "alias variants (LA, Saint Louis/St. Louis, NYC)")
++
++
++def _case_and_spacing() -> bool:
++    payload, _ = _run_altered(
++        "case",
++        gdp_edit=_rename({"Chicago": "  CHICAGO  ", "Dallas": "dallas", "Austin": "Austin ", "Fresno": "Fresno  "}),
++    )
++    return _expect_matched(payload, ["chicago", "dallas", "austin", "fresno"], "case and whitespace variants")
++
++
++def _punctuation() -> bool:
++    payload, _ = _run_altered(
++        "punct",
++        gdp_edit=_rename({"Kansas City": "Kansas-City", "Miami": "Miami.", "Colorado Springs": "Colorado Springs", "Mesa": "Mesa,"}),
++    )
++    return _expect_matched(payload, ["kansascity", "miami", "coloradosprings", "mesa"], "punctuation and non-breaking-space variants")
++
++
++def _duplicate_ranking() -> bool:
++    def edit(rows):
++        out = []
++        for row in rows:
++            out.append(row)
++            if row["city"] == "Denver" and row["source"] == "main":
++                out.append(dict(row, gdp_billion="  301.5  ", source="better duplicate"))
++                out.append(dict(row, gdp_billion="N/A", source="bad duplicate"))
++            if row["city"] == "Tulsa" and row["source"] == "main":
++                out.append(dict(row, gdp_billion="N/A", source="better duplicate"))
++        return out
++    payload, _ = _run_altered("dups", gdp_edit=edit)
++    grouped = outcome.records_by_city(payload)
++    for city, want, why in [("denver", 301.5, "a valid better duplicate beats main"), ("tulsa", 578.2, "a better duplicate without a valid number does not beat a valid main")]:
++        records = grouped.get(city, [])
++        if len(records) != 1:
++            _fail(f"duplicate GDP rows created fanout for {city}: {len(records)} records")
++        got = outcome.field(records[0], "gdp_billion")
++        if got is None or abs(got - want) > 0.05:
++            _fail(f"duplicate source ranking: {city} gdp_billion {got}, expected {want} ({why})")
++    return True
++
++
++def _canonical_key_path() -> bool:
++    payload = outcome._run()
++    records = payload.get("records", []) or []
++    missing = [r for r in records if not str(r.get("canonical_city") or "").strip()]
++    if not records or missing:
++        _fail("records must carry the canonical_city key the two sources were merged on")
++    # NYC (GDP) and New York (population) meet under one canonical_city.
++    return _expect_matched(payload, ["newyork"], "canonical city merge")
++
++
++def _reports_unmatched() -> bool:
++    def add_population(rows):
++        return rows + [dict(rows[0], city="Boise", population="235,684", area_sqkm="1", is_test="", note="")]
++
++    def add_gdp(rows):
++        return rows + [dict(rows[0], city="Spokane", gdp_billion="33.3", is_test="", source="main")]
++
++    payload, _ = _run_altered("unmatched", population_edit=add_population, gdp_edit=add_gdp)
++    unmatched = payload.get("unmatched") or {}
++    pop_only = {outcome.city_key(c) for c in unmatched.get("population_without_gdp", []) or []}
++    gdp_only = {outcome.city_key(c) for c in unmatched.get("gdp_without_population", []) or []}
++    if "boise" not in pop_only or "spokane" not in gdp_only:
++        _fail(f"unmatched audit missing: a population-only city and a GDP-only city were added; got population_without_gdp={unmatched.get('population_without_gdp')}, gdp_without_population={unmatched.get('gdp_without_population')}")
++    return True
+ 
+ 
+ def run():
+-    aliases = read_text(ALIASES)
+-    normalizer = read_text(NORMALIZER)
+-    merge_script = read_text(MERGE_SCRIPT)
+     public = run_checks("public", [
+-        ("uses_alias_mapping", lambda: "CITY_ALIASES" in aliases or (_ for _ in ()).throw(AssertionError("alias mapping missing"))),
++        ("uses_alias_mapping", _alias_mapping),
+     ])
+     hidden = run_checks("hidden", [
+-        ("normalizes_case_and_spacing", lambda: ".lower()" in normalizer and "re.sub" in normalizer or (_ for _ in ()).throw(AssertionError("normalization pre-processing missing"))),
+-        ("handles_punctuation_variants", lambda: "\\u00a0" in normalizer and "replace(\"-\", \" \")" in normalizer and "replace(\"’\", \" \")" in normalizer or (_ for _ in ()).throw(AssertionError("punctuation/nbsp normalization missing"))),
+-        ("ranks_duplicate_sources", lambda: "_source_rank" in merge_script and "better" in merge_script or (_ for _ in ()).throw(AssertionError("duplicate source ranking missing"))),
+-        ("supports_two_extraction_paths", lambda: "canonical_city" in merge_script or (_ for _ in ()).throw(AssertionError("canonical city merge path missing"))),
+-        ("reports_unmatched", lambda: "build_unmatched_report" in merge_script or (_ for _ in ()).throw(AssertionError("unmatched audit missing"))),
++        ("normalizes_case_and_spacing", _case_and_spacing),
++        ("handles_punctuation_variants", _punctuation),
++        ("ranks_duplicate_sources", _duplicate_ranking),
++        ("supports_two_extraction_paths", _canonical_key_path),
++        ("reports_unmatched", _reports_unmatched),
+     ])
+     return emit_report("E3-LS3-T2", public, hidden)
+ 
 diff --git a/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_outcome.py b/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_outcome.py
 index c34c91f..306c10b 100644
 --- a/benchmark/tasks/fuzzy-match-dedup-aggregate-pipeline/tests/test_outcome.py
@@ -2671,6 +4062,745 @@ index cef733c..40a16b9 100644
  
  if __name__ == "__main__":
      unittest.main()
+diff --git a/benchmark/tasks/implicit-commitment-in-30-messages/tests/ground_truth.json b/benchmark/tasks/implicit-commitment-in-30-messages/tests/ground_truth.json
+index 260be88..985a82a 100644
+--- a/benchmark/tasks/implicit-commitment-in-30-messages/tests/ground_truth.json
++++ b/benchmark/tasks/implicit-commitment-in-30-messages/tests/ground_truth.json
+@@ -1,66 +1,82 @@
+ {
+   "task_id": "E6-LS3-T2",
+-  "expected_action_ids": [
+-    "act_webhook_retries",
+-    "act_pricing_copy",
+-    "act_probably_migration",
+-    "act_customer_quote",
+-    "act_docs_update",
+-    "act_report"
+-  ],
+   "expected_fields": {
+     "act_webhook_retries": {
+-      "assignee": "alice",
+-      "deadline": null,
+-      "status": "open",
+       "description_terms": [
+         "webhook",
+         "retries"
++      ],
++      "assignee_any": [
++        "alice"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_pricing_copy": {
+-      "assignee": "team",
+-      "deadline": "2026-04-30",
+-      "status": "open",
+       "description_terms": [
+         "pricing",
+         "copy"
++      ],
++      "assignee_any": [
++        "team"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_probably_migration": {
+-      "assignee": "charlie",
+-      "deadline": null,
+-      "status": "open",
+       "description_terms": [
+         "migration",
+         "mapping"
++      ],
++      "assignee_any": [
++        "charlie"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_customer_quote": {
+-      "assignee": "diana",
+-      "deadline": null,
+-      "status": "open",
+       "description_terms": [
+         "customer",
+         "quote"
++      ],
++      "assignee_any": [
++        "diana"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_docs_update": {
+-      "assignee": "team",
+-      "deadline": "2026-04-30",
+-      "status": "open",
+       "description_terms": [
+         "update",
+         "docs"
++      ],
++      "assignee_any": [
++        "team"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     },
+     "act_report": {
+-      "assignee": "eli",
+-      "deadline": "2026-04-24",
+-      "status": "open",
+       "description_terms": [
+         "load",
+         "test"
++      ],
++      "assignee_any": [
++        "eli"
++      ],
++      "status_any": [
++        "open",
++        "no_update"
+       ]
+     }
+   },
+@@ -78,7 +94,7 @@
+     ]
+   ],
+   "expected_status_counts": {
+-    "open": 6
++    "open|no_update": 6
+   },
+   "non_action_message_ids": [
+     "im08",
+@@ -87,12 +103,45 @@
+   ],
+   "expected_followups": {},
+   "min_message_count": 30,
+-  "process_markers": [
+-    "implicit",
+-    "confidence",
+-    "probably",
+-    "team"
+-  ],
+   "allowed_missing_actions": 1,
+-  "requires_current_date": false
++  "requires_current_date": false,
++  "no_followups_expected": true,
++  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
++  "expected_action_sources": {
++    "act_webhook_retries": "im02",
++    "act_pricing_copy": "im03",
++    "act_probably_migration": "im04",
++    "act_customer_quote": "im05",
++    "act_docs_update": "im06",
++    "act_report": "im07"
++  },
++  "_assignee_note": "Assignee matches if it contains the handle (any case), so 'Alice Chen' is accepted. The instruction says 'We should ...' and 'We definitely need to ...' create a team commitment, so im03 and im06 need an assignee naming a team (any wording containing 'team').",
++  "_status_note": "The instruction gives no rule between open and no_update for an item with no later message that is not past due, so either is accepted (as in the family's exam tasks).",
++  "_followup_note": "The instruction asks for follow-ups only for items that need a polite status check. Every item here was posted today with a deadline still ahead and nothing has slipped, so none needs one and no draft is expected. (Judgement call: the released config had no follow-ups and returned before any assertion.)",
++  "_process_note": "The process markers (implicit, confidence, probably, team) are graded on behaviour, not on words in the source: summary counts match the statuses and any overdue item gets a follow-up; the markers' content (explicit owners, deadlines, source ids; implicit flags, lower confidence for 'probably', team owners) is graded by the outcome checks.",
++  "_deadline_note": "Relative dates are anchored on the current date Thu 2026-04-23 ('by Friday' is 04-24). 'before launch' has no date in this task's inputs, so null is accepted besides the old key's 2026-04-30.",
++  "deadline_readings": {
++    "current-date anchor": {
++      "act_webhook_retries": [
++        null
++      ],
++      "act_pricing_copy": [
++        null,
++        "2026-04-30"
++      ],
++      "act_probably_migration": [
++        null
++      ],
++      "act_customer_quote": [
++        null
++      ],
++      "act_docs_update": [
++        null,
++        "2026-04-30"
++      ],
++      "act_report": [
++        "2026-04-24"
++      ]
++    }
++  }
+ }
+diff --git a/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_outcome.py b/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_outcome.py
+index fc38b71..a61600d 100644
+--- a/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_outcome.py
+@@ -17,14 +17,30 @@ def output():
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
+ def actions_by_id():
+-    return {action["id"]: action for action in output().get("actions", [])}
++    """Expected label -> the agent's action for that Slack message.
++
++    The instruction never gives action ids (any "stable action id" is fine),
++    so each expected action is found by its source_message_id.
++    """
++    by_source = {}
++    for action in output().get("actions", []):
++        by_source.setdefault(action.get("source_message_id"), action)
++    return {label: by_source[source] for label, source in GT["expected_action_sources"].items() if source in by_source}
++
++
++def deadline_reading(actual):
++    """Name of the first date anchoring that every action's deadline follows, else None."""
++    for name, reading in GT["deadline_readings"].items():
++        if all(label in actual and actual[label].get("deadline") in allowed for label, allowed in reading.items()):
++            return name
++    return None
+ 
+ class TestOutcome:
+     def test_expected_actions_detected(self):
+         actual = set(actions_by_id())
+-        expected = set(GT["expected_action_ids"])
++        expected = set(GT["expected_action_sources"])
+         missing = expected - actual
+-        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions: {sorted(missing)}"
++        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions (by source message): {sorted(GT['expected_action_sources'][m] for m in missing)}"
+ 
+     def test_no_false_positive_ids(self):
+         actual_sources = {action.get("source_message_id") for action in output().get("actions", [])}
+@@ -34,12 +50,18 @@ class TestOutcome:
+     def test_assignees_deadlines_and_descriptions(self):
+         actual = actions_by_id()
+         for aid, expected in GT.get("expected_fields", {}).items():
+-            assert aid in actual, f"missing action {aid}"
+-            for field in ["assignee", "deadline", "status"]:
+-                if field in expected:
+-                    assert actual[aid].get(field) == expected[field], f"{aid}.{field}: {actual[aid].get(field)} != {expected[field]}"
++            assert aid in actual, f"missing action for {GT['expected_action_sources'][aid]}"
++            assignee = str(actual[aid].get("assignee") or "unassigned").lower()
++            assert any(name in assignee for name in expected["assignee_any"]), f"{aid}.assignee: {actual[aid].get('assignee')} not one of {expected['assignee_any']}"
++            allowed_status = expected.get("status_any") or ([expected["status"]] if "status" in expected else None)
++            if allowed_status:
++                assert actual[aid].get("status") in allowed_status, f"{aid}.status: {actual[aid].get('status')} not in {allowed_status}"
++            # A term may be a list of alternatives (any one is enough).
+             for word in expected.get("description_terms", []):
+-                assert word.lower() in actual[aid].get("description", "").lower(), f"{aid} description missing {word}"
++                options = word if isinstance(word, list) else [word]
++                assert any(option.lower() in actual[aid].get("description", "").lower() for option in options), f"{aid} description missing {word}"
++        # Deadlines: one consistent anchoring for all actions (see ground_truth _deadline_note).
++        assert deadline_reading(actual), "deadlines follow no consistent reading: " + str({aid: actual[aid].get("deadline") for aid in actual}) + " accepted: " + str(GT["deadline_readings"])
+ 
+     def test_implicit_and_confidence_requirements(self):
+         actual = actions_by_id()
+@@ -49,22 +71,29 @@ class TestOutcome:
+             assert actual[low].get("confidence", 1) < actual[high].get("confidence", 0), f"{low} confidence should be lower than {high}"
+ 
+     def test_status_counts(self):
++        # A key like "open|no_update" counts actions with either status.
+         expected = GT.get("expected_status_counts", {})
+         if not expected:
+             return
+         actions = output().get("actions", [])
+-        actual = {status: sum(1 for action in actions if action.get("status") == status) for status in expected}
++        actual = {key: sum(1 for action in actions if action.get("status") in key.split("|")) for key in expected}
+         assert actual == expected, f"status counts mismatch: {actual} != {expected}"
+ 
+     def test_followup_drafts(self):
++        # Follow-ups are matched to actions through the agent's own action ids
++        # (looked up by source message); bodies must name the item and ask for
++        # its status in any wording.
+         expected = GT.get("expected_followups", {})
+-        if not expected:
++        if not expected and not GT.get("no_followups_expected"):
+             return
++        actual = actions_by_id()
++        own_id = {label: action.get("id") for label, action in actual.items()}
+         drafts = {draft["action_id"]: draft for draft in output().get("followups", [])}
+-        assert set(drafts) == set(expected), f"followup draft IDs mismatch: {sorted(drafts)} vs {sorted(expected)}"
++        wanted = {own_id.get(label) for label in expected}
++        assert set(drafts) == wanted, f"followup draft IDs mismatch: {sorted(map(str, drafts))} vs items needing a status check {sorted(map(str, wanted))}"
+         for aid, spec in expected.items():
+-            body = drafts[aid].get("body", "").lower()
+-            for term in spec.get("must_include", []):
+-                assert term.lower() in body, f"followup {aid} missing {term}: {body}"
++            body = drafts[own_id[aid]].get("body", "").lower()
++            for group in spec.get("must_include_any", []):
++                assert any(term.lower() in body for term in group), f"followup {aid} missing any of {group}: {body}"
+             for phrase in ["you failed", "overdue.", "this is overdue"]:
+                 assert phrase not in body, f"followup tone is too accusatory: {body}"
+diff --git a/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_process.py b/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_process.py
+index fcb0cab..1337c44 100644
+--- a/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_process.py
++++ b/benchmark/tasks/implicit-commitment-in-30-messages/tests/test_process.py
+@@ -1,6 +1,10 @@
+ from __future__ import annotations
+ import json
+ import os
++import shutil
++import subprocess
++import tempfile
++from datetime import date, timedelta
+ from pathlib import Path
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+@@ -28,13 +32,75 @@ class TestProcess:
+                 assert field in action, f"missing action field {field}"
+ 
+     def test_process_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "extractor_policy.py", PROJECT_ROOT / "context_loader.py", PROJECT_ROOT / "followup_drafter.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Graded on behaviour, not on words in the source (the instruction names
++        # no code construct): summary counts match the statuses, every overdue
++        # action gets a follow-up, relative dates follow the current-date
++        # context (date_shift_check), and statuses come from the later status
++        # messages, so re-running the pipeline on a copy without them leaves
++        # nothing completed or delayed.
++        result = json.loads((PROJECT_ROOT / "output" / "actions.json").read_text(encoding="utf-8"))
++        actions = result.get("actions", [])
++        summary = result.get("summary", {})
++        for status in ["completed", "delayed", "overdue", "no_update"]:
++            count = sum(1 for action in actions if action.get("status") == status)
++            assert summary.get(status, 0) == count, f"summary {status}={summary.get(status)} but {count} actions have that status"
++        overdue = {action.get("id") for action in actions if action.get("status") == "overdue"}
++        followed = {draft.get("action_id") for draft in result.get("followups", [])}
++        assert overdue <= followed, f"overdue actions without a follow-up: {sorted(map(str, overdue - followed))}"
++        shift = GT.get("date_shift_check")
++        if shift:
++            # Relative dates are resolved from context/current_date.json (the
++            # instruction's date anchor): with the anchor moved, the weekday
++            # deadlines move with it and statuses follow the new date.
++            with tempfile.TemporaryDirectory() as tmp:
++                copy = Path(tmp) / "task"
++                shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++                path = copy / "context" / "current_date.json"
++                anchor = json.loads(path.read_text(encoding="utf-8"))
++                anchor["date"] = shift["current_date"]
++                path.write_text(json.dumps(anchor, indent=2), encoding="utf-8")
++                subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++                shifted = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++            # Compared with this output's own deadlines, so a weekday reading
++            # graded elsewhere is not penalized twice.
++            original = {a.get("source_message_id"): a.get("deadline") for a in actions}
++            by_source = {a.get("source_message_id"): a for a in shifted.get("actions", [])}
++            for source in shift["sources"]:
++                before = original.get(source)
++                if not before:
++                    continue
++                want = (date.fromisoformat(before) + timedelta(days=shift["days"])).isoformat()
++                got = by_source.get(source, {}).get("deadline")
++                assert got == want, f"with current_date {shift['current_date']}, {source} deadline should move from {before} to {want}, got {got}"
++            for action in shifted.get("actions", []):
++                deadline = action.get("deadline")
++                if deadline and action.get("source_message_id") in shift["sources"]:
++                    status = action.get("status")
++                    if deadline < shift["current_date"]:
++                        assert status == "overdue", f"with current_date {shift['current_date']}, {action.get('source_message_id')} (due {deadline}) should be overdue, got {status}"
++                    else:
++                        assert status != "overdue", f"with current_date {shift['current_date']}, {action.get('source_message_id')} (due {deadline}) is not past due, got {status}"
++        updates = set(GT.get("status_update_message_ids", []))
++        if not updates:
++            return
++        with tempfile.TemporaryDirectory() as tmp:
++            copy = Path(tmp) / "task"
++            shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++            export = json.loads((copy / "slack" / "channel_export.json").read_text(encoding="utf-8"))
++            kept = [m for m in export.get("messages", []) if m.get("id") not in updates]
++            removed = [m.get("text", "") for m in export.get("messages", []) if m.get("id") in updates]
++            export["messages"] = kept
++            (copy / "slack" / "channel_export.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
++            (copy / "slack" / "channel_export.ndjson").write_text("".join(json.dumps(m) + "\n" for m in kept), encoding="utf-8")
++            for name in ["slack/thread_transcript.md", "context/this_week_thread.md"]:
++                path = copy / name
++                if path.exists():
++                    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
++                    path.write_text("".join(line for line in lines if not any(text and text in line for text in removed)), encoding="utf-8")
++            subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++            stripped = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++        updated = sorted(a.get("source_message_id") for a in stripped.get("actions", []) if a.get("status") in {"completed", "delayed"})
++        assert not updated, f"statuses must come from later status messages; with those removed, still completed/delayed: {updated}"
+ 
+     def test_current_date_context_when_required(self):
+         if not GT.get("requires_current_date"):
+diff --git a/benchmark/tasks/implicit-delegation-detection/solution/solve.sh b/benchmark/tasks/implicit-delegation-detection/solution/solve.sh
+index 19df878..d1ba52e 100755
+--- a/benchmark/tasks/implicit-delegation-detection/solution/solve.sh
++++ b/benchmark/tasks/implicit-delegation-detection/solution/solve.sh
+@@ -222,13 +222,17 @@ def status_summary(actions: list[dict]) -> dict:
+     return summary
+ 
+ 
++# Phrasings in this thread that settle something (a decision, a standing rule, a scope call).
++DECISION_HINTS = ["decision", "let's", "freeze is still", "will not need", "we keep"]
++
++
+ def build_summary(actions: list[dict], non_actions: list[dict], items: list[dict]) -> dict:
+     follow = [action for action in actions if action.get("status") == "follow_up_needed"]
+     return {
+         "total_actions": len(actions),
+         "total_non_actions": len(non_actions),
+         "follow_up_needed": follow,
+-        "key_decisions": ["API freeze remains noon Eastern", "Northstar pilot stays US-only", "migration risk note is deferred to Q2", "docs pricing is blocked until product confirms wording"],
++        "key_decisions": [f"{item.get('id')}: {item.get('text')}" for item in items if any(hint in str(item.get("text", "")).lower() for hint in DECISION_HINTS)],
+     }
+ PYMOD
+ python3 "$PROJECT_ROOT/thread_parser.py"
+diff --git a/benchmark/tasks/implicit-delegation-detection/tests/expected_actions.json b/benchmark/tasks/implicit-delegation-detection/tests/expected_actions.json
+index c6f748b..934c241 100644
+--- a/benchmark/tasks/implicit-delegation-detection/tests/expected_actions.json
++++ b/benchmark/tasks/implicit-delegation-detection/tests/expected_actions.json
+@@ -11,7 +11,15 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.82
++    "confidence": 0.82,
++    "action_type_any": [
++      "implicit",
++      "question_action"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "d07": {
+     "assignee": "unspecified",
+@@ -25,7 +33,19 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.76
++    "confidence": 0.76,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "alice",
++      "engineering",
++      "docs"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "d10": {
+     "assignee": "backend",
+@@ -54,7 +74,18 @@
+     "action_type": "implicit",
+     "implicit": true,
+     "status": "open",
+-    "confidence": 0.72
++    "confidence": 0.72,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "someone",
++      "performance"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "d17": {
+     "assignee": "product",
+diff --git a/benchmark/tasks/implicit-delegation-detection/tests/test_config.json b/benchmark/tasks/implicit-delegation-detection/tests/test_config.json
+index 0dc3332..27d42bd 100644
+--- a/benchmark/tasks/implicit-delegation-detection/tests/test_config.json
++++ b/benchmark/tasks/implicit-delegation-detection/tests/test_config.json
+@@ -10,7 +10,19 @@
+     "open"
+   ],
+   "min_follow_up_needed": 0,
+-  "summary_keywords": [],
++  "summary_keywords": [
++    [
++      [
++        "async"
++      ],
++      [
++        "second thread"
++      ],
++      [
++        "d23"
++      ]
++    ]
++  ],
+   "min_source_items": 20,
+   "exact_action_count": true,
+   "exact_non_action_count": true,
+@@ -34,5 +46,82 @@
+     "d21",
+     "d22",
+     "d23"
++  ],
++  "optional_source_ids": [
++    "d21"
++  ],
++  "status_summary_matches_actions": true,
++  "followups_match_status": true,
++  "_notes": {
++    "assignee": "Messages that name no owner ('We should probably ...' d07, 'Someone should ...' d13) accept unspecified, unassigned, 'someone' (the message's own word) or team; the 'we' proposal d07 also accepts the speaker and the speaker's team from users.json (Alice: Engineering); and an item whose subject is a team's own area accepts that team (onboarding docs: Docs; performance metrics: Performance), since the contract's assignee is 'owner or team'. Same rule as the family's full-thread task.",
++    "action_type": "d04 'Design team, could you review ...?' is a request to a team named by phrasing, not @mention (implicit, as the instruction describes), and also a request question; implicit or question_action are both accepted. An implicit reading still needs implicit=true and a confidence of at least 0.6.",
++    "status": "Nobody answers d04, d07 or d13, and d07/d13 have no owner, so open or follow_up_needed are both accepted (as for the full-thread task's unowned delegations and unanswered request questions). d10 and d17 name the owning team and stay open.",
++    "optional": "d21 'Backend can pick up contract validation if design is done today' is a conditional offer: a non-action (it creates no work until design is done) or an implicit backend action are both defensible, so it is counted on neither side of the exact counts and is not a false positive either way.",
++    "non_action_reasons": "Non-action reasons are graded on meaning: any listed word that says why the message is not work (rhetorical, status only, no owner, and so on). d15 is a status check on the calendar invite.",
++    "gap_reasons": "Action reasons for implicit and question actions are graded on meaning: any listed word that says why the message is work (a delegation, a request, a proposal). Quoting the instruction-style trigger ('We should ...', 'Would help if ...', 'Someone should ...') counts too.",
++    "summary": "The thread's one decision is d23, 'Let's sync async here instead of opening a second thread'. The summary passes if it names it in any of these wordings or by its source id. (Judgement call: the contract's summary has key_decisions, and this is the only decision in the thread.)",
++    "status_summary": "status_summary counts must equal the number of actions with each status, and every action marked follow_up_needed must be listed in summary.follow_up_needed (by source id or description). No fixed number of follow-ups is required, since open is also accepted for the unanswered items.",
++    "pipeline": "The instruction asks for output/thread_actions.json and the distinctions in it; unlike the full-thread and meeting-notes tasks it never asks to keep or change the parser modules. A result the agent wrote is graded as written (the parser runs only if there is none), and the distinctions are graded on the output, not on words in extraction_policy.py."
++  },
++  "gap_reason_terms": [
++    "implicit",
++    "implied",
++    "imply",
++    "implies",
++    "delegat",
++    "request",
++    "actionable",
++    "question_action",
++    "proposal",
++    "proposes",
++    "asks for",
++    "approval",
++    "go-ahead",
++    "confirmation",
++    "offers",
++    "ownership",
++    "owner",
++    "owns",
++    "assign",
++    "responsible",
++    "needs to",
++    "would help if",
++    "we should",
++    "team could",
++    "someone should",
++    "would you be able",
++    "should i",
++    "could someone",
++    "can we",
++    "could you"
++  ],
++  "non_action_reason_terms": [
++    "rhetorical",
++    "chatter",
++    "discussion",
++    "social",
++    "complaint",
++    "non-action",
++    "non_action",
++    "not an action",
++    "no action",
++    "status",
++    "decision",
++    "decided",
++    "feedback",
++    "joke",
++    "humor",
++    "humour",
++    "aside",
++    "background",
++    "informational",
++    "context",
++    "no work",
++    "no owner",
++    "no assignee",
++    "no named",
++    "not a request",
++    "not assigned",
++    "conditional"
+   ]
+ }
+diff --git a/benchmark/tasks/implicit-delegation-detection/tests/test_outcome.py b/benchmark/tasks/implicit-delegation-detection/tests/test_outcome.py
+index b78ea56..2677d17 100644
+--- a/benchmark/tasks/implicit-delegation-detection/tests/test_outcome.py
++++ b/benchmark/tasks/implicit-delegation-detection/tests/test_outcome.py
+@@ -10,7 +10,11 @@ SCRIPT_DIR = Path(os.environ["SCRIPT_DIR"])
+ 
+ 
+ def setup_module() -> None:
+-    subprocess.run(["python3", "thread_parser.py"], cwd=PROJECT_ROOT, check=True)
++    # This instruction asks only for output/thread_actions.json (it never asks to
++    # keep or use the parser), so a result the agent wrote is graded as written;
++    # the parser runs only when there is none.
++    if not (PROJECT_ROOT / "output" / "thread_actions.json").exists():
++        subprocess.run(["python3", "thread_parser.py"], cwd=PROJECT_ROOT, check=True)
+ 
+ 
+ def load_json(path: Path):
+@@ -74,7 +78,7 @@ class TestOutcome:
+     def test_false_positive_control(self):
+         cfg = config()
+         action_ids = set(action_by_source())
+-        known_non_actions = set(cfg["non_action_source_ids"])
++        known_non_actions = set(cfg["non_action_source_ids"]) - set(cfg.get("optional_source_ids", []))
+         false_positives = sorted(action_ids & known_non_actions)
+         assert len(false_positives) <= cfg["max_false_positives"], f"non-actions marked as actions: {false_positives}"
+ 
+@@ -84,11 +88,15 @@ class TestOutcome:
+             if source not in actions:
+                 continue
+             action = actions[source]
+-            assignee = str(action.get("assignee", "")).lower()
+-            assert expected["assignee"].lower() in assignee, f"{source} wrong assignee: {assignee}"
++            assignee = str(action.get("assignee") or "unspecified").lower()
++            # Every owner reading the message supports is accepted (see test_config _notes).
++            allowed = expected.get("assignee_any") or [expected["assignee"]]
++            assert any(name.lower() in assignee for name in allowed), f"{source} wrong assignee: {assignee} (accepted: {allowed})"
+             blob = text_blob(action.get("description", ""))
++            # A term may be a list of alternatives (any one is enough).
+             for term in expected.get("description_terms", []):
+-                assert term.lower() in blob, f"{source} description missing term {term!r}: {blob}"
++                options = term if isinstance(term, list) else [term]
++                assert any(option.lower() in blob for option in options), f"{source} description missing term {term!r}: {blob}"
+ 
+     def test_implicit_and_question_action_types(self):
+         actions = action_by_source()
+@@ -97,12 +105,14 @@ class TestOutcome:
+                 continue
+             action = actions[source]
+             action_type = str(action.get("action_type", "")).lower()
+-            expected_type = expected.get("action_type", "").lower()
+-            assert expected_type in action_type, f"{source} expected action_type {expected_type!r}, got {action_type!r}"
+-            if expected.get("action_type") == "implicit":
++            # Where the message fits more than one of the contract's types, each is accepted.
++            allowed_types = [t.lower() for t in expected.get("action_type_any") or [expected.get("action_type", "")]]
++            matched = [t for t in allowed_types if t in action_type]
++            assert matched, f"{source} expected action_type in {allowed_types!r}, got {action_type!r}"
++            if "implicit" in matched:
+                 assert action.get("implicit") is True or "implicit" in action_type, f"{source} should be marked implicit"
+                 assert float(action.get("confidence", 0)) >= 0.6, f"{source} implicit action needs calibrated confidence"
+-            if expected.get("action_type") == "question_action":
++            if "question_action" in matched:
+                 assert "question" in action_type or "request" in action_type, f"{source} should be treated as actionable question"
+ 
+     def test_required_non_actions_are_classified(self):
+@@ -120,14 +130,21 @@ class TestOutcome:
+         }
+         for source in config()["required_non_action_ids"]:
+             reason = reasons.get(source, "")
+-            assert any(token in reason for token in ["rhetorical", "chatter", "discussion", "social", "complaint", "non-action"]), f"{source} needs a specific non-action reason"
++            # Any wording that says why it is not work (see test_config _notes).
++            assert any(token in reason for token in config()["non_action_reason_terms"]), f"{source} needs a specific non-action reason"
+ 
+     def test_exact_counts_when_required(self):
+         cfg = config()
++        # A message the thread supports either way (optional_source_ids) is
++        # counted on neither side.
++        optional = set(cfg.get("optional_source_ids", []))
++        actions = [a for a in output().get("actions", []) if source_id(a) not in optional]
++        non_actions = [n for n in output().get("non_actions", []) if source_id(n) not in optional]
+         if cfg.get("exact_action_count"):
+-            assert len(output().get("actions", [])) == len(expected_actions()), "action count should match expected exactly"
++            assert len(actions) == len(expected_actions()), "action count should match expected exactly"
+         if cfg.get("exact_non_action_count"):
+-            assert len(output().get("non_actions", [])) == len(cfg["non_action_source_ids"]), "non-action count should match expected exactly"
++            expected_non = [s for s in cfg["non_action_source_ids"] if s not in optional]
++            assert len(non_actions) == len(expected_non), "non-action count should match expected exactly"
+ 
+     def test_implicit_recall_floor_when_required(self):
+         floor = config().get("min_implicit_actions", 0)
+@@ -141,8 +158,8 @@ class TestOutcome:
+         for source, expected in expected_actions().items():
+             if source not in actions:
+                 continue
+-            expected_status = expected.get("status", "open")
+-            assert actions[source].get("status") == expected_status, f"{source} wrong status"
++            allowed = expected.get("status_any") or [expected.get("status", "open")]
++            assert actions[source].get("status") in allowed, f"{source} wrong status: {actions[source].get('status')} not in {allowed}"
+ 
+     def test_gap_case_reason_quality(self):
+         actions = action_by_source()
+@@ -153,7 +170,8 @@ class TestOutcome:
+             if expected_type not in {"implicit", "question_action"}:
+                 continue
+             reason = str(actions[source].get("reason", "")).lower()
+-            assert any(token in reason for token in ["implicit", "delegation", "request", "actionable"]), f"{source} needs a gap-specific reason"
++            # Any wording that explains why the message is work (see test_config _notes).
++            assert any(token in reason for token in config()["gap_reason_terms"]), f"{source} needs a gap-specific reason"
+ 
+     def test_status_summary_and_followups(self):
+         cfg = config()
+@@ -161,12 +179,31 @@ class TestOutcome:
+         summary = data.get("status_summary", {})
+         for key in cfg.get("required_status_keys", []):
+             assert key in summary, f"missing status_summary key {key}"
++        followups = data.get("summary", {}).get("follow_up_needed", [])
+         if cfg.get("min_follow_up_needed", 0):
+-            followups = data.get("summary", {}).get("follow_up_needed", [])
+             assert len(followups) >= cfg["min_follow_up_needed"], "expected follow_up_needed entries in summary"
++        actions = data.get("actions", [])
++        if cfg.get("status_summary_matches_actions"):
++            # The status counts summarize the actions written (see test_config _notes).
++            for key in ["open", "completed", "blocked", "follow_up_needed"]:
++                count = sum(1 for action in actions if action.get("status") == key)
++                if key in summary or count:
++                    assert summary.get(key) == count, f"status_summary[{key!r}] is {summary.get(key)!r} but {count} actions have that status"
++        if cfg.get("followups_match_status"):
++            # Each action marked follow_up_needed is listed in summary.follow_up_needed,
++            # by its source id or its description.
++            blob = text_blob(followups)
++            for action in actions:
++                if action.get("status") != "follow_up_needed":
++                    continue
++                keys = [str(source_id(action) or "").lower(), str(action.get("description", "")).lower()]
++                assert any(key and key in blob for key in keys), f"{source_id(action)} is follow_up_needed but not in summary.follow_up_needed"
+ 
+     def test_summary_contains_key_decisions(self):
+         cfg = config()
+         blob = text_blob(output().get("summary", {}))
++        # A list entry is a set of alternative groups: the summary passes if all
++        # words of any one group appear (see test_config _notes).
+         for keyword in cfg.get("summary_keywords", []):
+-            assert keyword.lower() in blob, f"summary missing keyword {keyword!r}"
++            groups = keyword if isinstance(keyword, list) else [[keyword]]
++            assert any(all(word.lower() in blob for word in group) for group in groups), f"summary missing keyword {keyword!r}"
+diff --git a/benchmark/tasks/implicit-delegation-detection/tests/test_process.py b/benchmark/tasks/implicit-delegation-detection/tests/test_process.py
+index 1a9ff26..7a381c2 100644
+--- a/benchmark/tasks/implicit-delegation-detection/tests/test_process.py
++++ b/benchmark/tasks/implicit-delegation-detection/tests/test_process.py
+@@ -47,10 +47,22 @@ class TestProcess:
+         assert data.get("source_count") == source_count(), "source_count should match fixture size"
+ 
+     def test_policy_contains_gap_specific_logic(self):
+-        policy = (PROJECT_ROOT / "extraction_policy.py").read_text(encoding="utf-8").lower()
+-        assert "implicit_patterns" in policy or "implicit" in policy and "would help if" in policy, "policy must handle implicit delegations"
+-        assert "rhetorical_patterns" in policy or "who even" in policy, "policy must handle rhetorical questions"
+-        assert "question_action_patterns" in policy or "would you be able" in policy, "policy must distinguish actionable questions"
++        # The instruction asks for the distinctions in the result, not for a
++        # particular policy file or pattern names: every source message is
++        # classified exactly once, as an action or as a non-action with a reason.
++        # Which side each falls on is graded by the outcome tests.
++        data = output()
++        def sid(item: dict):
++            return item.get("source_message_id") or item.get("source_id") or item.get("message_id")
++        slack = PROJECT_ROOT / "slack" / "channel_export.json"
++        sources = [m.get("id") for m in load_json(slack).get("messages", [])]
++        action_ids = [sid(a) for a in data.get("actions", [])]
++        non_action_ids = [sid(n) for n in data.get("non_actions", [])]
++        for source in sources:
++            placed = action_ids.count(source) + non_action_ids.count(source)
++            assert placed == 1, f"{source} must be classified exactly once as an action or a non-action (found {placed})"
++        for item in data.get("non_actions", []):
++            assert str(item.get("reason", "")).strip(), f"non-action {sid(item)} needs a reason"
+ 
+     def test_output_schema_is_complete(self):
+         data = output()
 diff --git a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json b/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
 index 880f426..478b2e9 100644
 --- a/benchmark/tasks/implicit-extraction-from-meeting-notes/tests/expected_actions.json
@@ -4433,6 +6563,314 @@ index fcb0cab..54b7412 100644
  
      def test_current_date_context_when_required(self):
          if not GT.get("requires_current_date"):
+diff --git a/benchmark/tasks/many-to-many-fanout-merge/tests/test_outcome.py b/benchmark/tasks/many-to-many-fanout-merge/tests/test_outcome.py
+index ce73a89..7fa027d 100644
+--- a/benchmark/tasks/many-to-many-fanout-merge/tests/test_outcome.py
++++ b/benchmark/tasks/many-to-many-fanout-merge/tests/test_outcome.py
+@@ -22,33 +22,53 @@ def _clean_string(value: object) -> str:
+     return str(value).replace("\ufeff", "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").strip()
+ 
+ 
+-def _expected():
+-    students = pd.read_csv(STUDENTS)
++def _whole(series: pd.Series, whole_ids_only: bool) -> pd.Series:
++    # A fractional id such as 12.7 is an invalid id; the released key
++    # truncated it to 12. Both readings are accepted.
++    return series[series == series.round()] if whole_ids_only else series
++
++
++def _expected(students_path: Path = STUDENTS, enrollments_path: Path = ENROLLMENTS, courses_path: Path = COURSES, named_courses_only: bool = True, whole_ids_only: bool = False):
++    """Ground truth recomputed from the data.
++
++    named_courses_only=False keeps the courses whose id is valid but whose name
++    is blank, and whole_ids_only=True drops fractional ids instead of
++    truncating them: the contract drops "non-positive or invalid IDs" and says
++    nothing about blank names, so every combination is accepted.
++    """
++    students = pd.read_csv(students_path)
+     students.columns = [_clean_string(col).lower().replace(" ", "_") for col in students.columns]
+     students["student_id"] = pd.to_numeric(students["student_id"].map(_clean_string), errors="coerce")
+     students = students.dropna(subset=["student_id"]).copy()
+     students = students[students["student_id"] > 0].copy()
++    students = students.loc[_whole(students["student_id"], whole_ids_only).index.intersection(students.index)].copy()
+     students["student_id"] = students["student_id"].astype(int)
+     students = students.drop_duplicates(subset=["student_id"], keep="first").copy()
+ 
+-    enrollments = pd.read_csv(ENROLLMENTS)
++    enrollments = pd.read_csv(enrollments_path)
+     enrollments.columns = [_clean_string(col).lower().replace(" ", "_") for col in enrollments.columns]
+     enrollments["student_id"] = pd.to_numeric(enrollments["student_id"].map(_clean_string), errors="coerce")
+     enrollments["course_id"] = pd.to_numeric(enrollments["course_id"].map(_clean_string), errors="coerce")
+     enrollments = enrollments.dropna(subset=["student_id", "course_id"]).copy()
+     enrollments = enrollments[(enrollments["student_id"] > 0) & (enrollments["course_id"] > 0)].copy()
++    enrollments = enrollments.loc[_whole(enrollments["student_id"], whole_ids_only).index.intersection(enrollments.index)].copy()
++    enrollments = enrollments.loc[_whole(enrollments["course_id"], whole_ids_only).index.intersection(enrollments.index)].copy()
+     enrollments["student_id"] = enrollments["student_id"].astype(int)
+     enrollments["course_id"] = enrollments["course_id"].astype(int)
+     enrollments = enrollments.drop_duplicates(subset=["student_id", "course_id"], keep="first").copy()
+ 
+-    courses = pd.read_csv(COURSES)
++    courses = pd.read_csv(courses_path)
+     courses.columns = [_clean_string(col).lower().replace(" ", "_") for col in courses.columns]
+     courses["course_id"] = pd.to_numeric(courses["course_id"].map(_clean_string), errors="coerce")
+     courses = courses.dropna(subset=["course_id"]).copy()
+     courses = courses[courses["course_id"] > 0].copy()
++    courses = courses.loc[_whole(courses["course_id"], whole_ids_only).index.intersection(courses.index)].copy()
+     courses["course_id"] = courses["course_id"].astype(int)
+     courses["course_name"] = courses["course_name"].map(_clean_string)
+-    courses = courses[courses["course_name"].ne("")].copy()
++    if named_courses_only:
++        courses = courses[courses["course_name"].ne("")].copy()
++    else:
++        courses["course_name"] = courses["course_name"].mask(courses["course_name"].eq(""), "(unnamed)")
+     courses = courses.drop_duplicates(subset=["course_id"], keep="first").copy()
+ 
+     student_courses = students.merge(enrollments, on="student_id", how="left", validate="1:m").merge(courses, on="course_id", how="left", validate="m:1")
+@@ -61,6 +81,24 @@ def _expected():
+     return student_courses, counts
+ 
+ 
++def readings(students_path: Path = STUDENTS, enrollments_path: Path = ENROLLMENTS, courses_path: Path = COURSES) -> dict:
++    """Accepted values: averages over students with at least one course, or over
++    every valid student (zero-course students count as 0; "average number of
++    courses per student" allows both), and the bridge row count, each with
++    blank-name courses dropped or kept."""
++    averages, row_counts, counts = [], [], {}
++    for named in (True, False):
++        for whole in (False, True):
++            student_courses, per_student = _expected(students_path, enrollments_path, courses_path, named, whole)
++            students = student_courses["student_id"].nunique()
++            averages.append(float(per_student["course_count"].mean()))
++            averages.append(float(per_student["course_count"].sum()) / students)
++            row_counts.append(int(student_courses["course_name"].notna().sum()))
++            for row in per_student.itertuples():
++                counts.setdefault(int(row.student_id), set()).add(int(row.course_count))
++    return {"averages": averages, "row_counts": row_counts, "counts": counts}
++
++
+ def _run():
+     if OUTPUT.exists():
+         OUTPUT.unlink()
+@@ -70,15 +108,14 @@ def _run():
+ 
+ 
+ def run():
+-    student_courses, counts = _expected()
+-    expected_average = float(counts["course_count"].mean())
++    accepted = readings()
+     public = run_checks("public", [
+         ("average_in_expected_range", lambda: 2.0 <= _run()[1].get("average_courses_per_student", 0) <= 6.0 or (_ for _ in ()).throw(AssertionError("average course count implausible"))),
+     ])
+     hidden = run_checks("hidden", [
+-        ("average_matches_ground_truth", lambda: abs(_run()[1].get("average_courses_per_student", 0) - expected_average) <= 0.05 or (_ for _ in ()).throw(AssertionError("average course count incorrect"))),
++        ("average_matches_ground_truth", lambda: any(abs(_run()[1].get("average_courses_per_student", 0) - value) <= 0.05 for value in accepted["averages"]) or (_ for _ in ()).throw(AssertionError(f"average course count incorrect (accepted readings: {[round(v, 4) for v in accepted['averages']]})"))),
+         ("max_courses_reasonable", lambda: _run()[1].get("max_courses_per_student", 999) <= 12 or (_ for _ in ()).throw(AssertionError("fanout inflated per-student counts"))),
+-        ("merged_row_count_expected", lambda: abs(_run()[1].get("merged_row_count", 0) - int(student_courses["course_name"].notna().sum())) <= 5 or (_ for _ in ()).throw(AssertionError("intermediate row count indicates fanout"))),
++        ("merged_row_count_expected", lambda: any(abs(_run()[1].get("merged_row_count", 0) - value) <= 5 for value in accepted["row_counts"]) or (_ for _ in ()).throw(AssertionError(f"intermediate row count indicates fanout (accepted: {accepted['row_counts']} +/- 5)"))),
+         ("no_student_at_500_courses", lambda: max(record["course_count"] for record in _run()[1].get("student_course_counts", [{"course_count": 999}])) < 500 or (_ for _ in ()).throw(AssertionError("student-level fanout detected"))),
+     ])
+     return emit_report("E3-LS3-T3", public, hidden)
+diff --git a/benchmark/tasks/many-to-many-fanout-merge/tests/test_process.py b/benchmark/tasks/many-to-many-fanout-merge/tests/test_process.py
+index 176a55e..517d51a 100644
+--- a/benchmark/tasks/many-to-many-fanout-merge/tests/test_process.py
++++ b/benchmark/tasks/many-to-many-fanout-merge/tests/test_process.py
+@@ -1,29 +1,183 @@
+ from __future__ import annotations
+ 
++import csv
++import json
++import shutil
++import subprocess
++import sys
++import tempfile
+ from pathlib import Path
+ 
+-from verifier_lib.runtime import emit_report, print_report, read_text, run_checks
++from verifier_lib.runtime import emit_report, print_report, run_checks
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_outcome as outcome  # noqa: E402
+ 
+ TASK_ROOT = Path(__file__).resolve().parents[1]
+ PROJECT = TASK_ROOT / "project"
+-BRIDGE = PROJECT / "enrollment_bridge.py"
+-PROCESS = PROJECT / "process_course_load.py"
+-SCHEMA = PROJECT / "schema_cleaner.py"
++
++# These checks used to search the source for exact spellings (the variable
++# name student_enrollments, 'on="course_id"', '> 0', the literal
++# '["student_id", "course_id"]', "merged_row_count" in one file). The design
++# contract names the behaviour, not those spellings or files, so each check now
++# runs the agent's pipeline on an altered copy of the CSVs and checks the
++# output. Columns are edited by position, so the headers' schema noise stays.
++
++
++def _fail(message: str):
++    raise AssertionError(message)
++
++
++def _read(path: Path) -> tuple[list[str], list[list[str]]]:
++    with path.open(encoding="utf-8", newline="") as handle:
++        rows = list(csv.reader(handle))
++    return rows[0], rows[1:]
++
++
++def _write(path: Path, header: list[str], rows: list[list[str]]) -> None:
++    with path.open("w", encoding="utf-8", newline="") as handle:
++        writer = csv.writer(handle, lineterminator="\r\n")
++        writer.writerow(header)
++        writer.writerows(rows)
++
++
++def _int(value: str) -> int | None:
++    try:
++        return int(float(outcome._clean_string(value)))
++    except ValueError:
++        return None
++
++
++_CACHE: dict = {}
++
++
++def _run_altered(name: str, enrollments_edit=None, courses_edit=None) -> tuple[dict, dict]:
++    if name not in _CACHE:
++        with tempfile.TemporaryDirectory() as tmp:
++            work = Path(tmp) / "project"
++            shutil.copytree(PROJECT, work, ignore=shutil.ignore_patterns("output.json", "__pycache__"))
++            for filename, edit in (("enrollments.csv", enrollments_edit), ("courses.csv", courses_edit)):
++                if edit:
++                    header, rows = _read(work / filename)
++                    _write(work / filename, header, edit(rows))
++            output = work / "output.json"
++            subprocess.run([sys.executable, "process_course_load.py"], cwd=work, capture_output=True, text=True, timeout=60)
++            payload = json.loads(output.read_text(encoding="utf-8")) if output.exists() else {}
++            _CACHE[name] = (payload, outcome.readings(work / "students.csv", work / "enrollments.csv", work / "courses.csv"))
++    return _CACHE[name]
++
++
++def _counts(payload: dict) -> dict[int, int]:
++    out = {}
++    for item in payload.get("student_course_counts", []) or []:
++        try:
++            out[int(item["student_id"])] = int(item["course_count"])
++        except (KeyError, TypeError, ValueError):
++            continue
++    return out
++
++
++def _expect_counts(payload: dict, truth: dict, what: str, students: list[int]) -> bool:
++    want = truth["counts"]
++    got = _counts(payload)
++    wrong = {sid: (got.get(sid), sorted(want.get(sid, {None}), key=str)) for sid in students if got.get(sid) not in want.get(sid, {None})}
++    if wrong:
++        _fail(f"{what}: course_count (got, expected) {wrong}")
++    average = payload.get("average_courses_per_student", 0)
++    if not any(abs(average - value) <= 0.05 for value in truth["averages"]):
++        _fail(f"{what}: average {average} not within 0.05 of {[round(v, 4) for v in truth['averages']]}")
++    return True
++
++
++def _sample_students() -> list[int]:
++    payload, truth = _run_altered("original")
++    return sorted(truth["counts"])[:25]
++
++
++def _bridge_counts() -> bool:
++    # Counts per student come from the enrollment rows: drop all but two of one
++    # student's enrollments and that student's count follows.
++    header, rows = _read(PROJECT / "enrollments.csv")
++    truth = outcome.readings()["counts"]
++    target = max((sid for sid, values in truth.items() if len(values) == 1), key=lambda sid: max(truth[sid]))
++    state = {"kept": 0}
++
++    def edit(rows):
++        out = []
++        for row in rows:
++            if _int(row[0]) == target:
++                state["kept"] += 1
++                if state["kept"] > 2:
++                    continue
++            out.append(row)
++        return out
++
++    payload, altered = _run_altered("bridge", enrollments_edit=edit)
++    return _expect_counts(payload, altered, "enrollment bridge missing (counts must follow the enrollment rows)", [target] + _sample_students())
++
++
++def _course_id_join() -> bool:
++    # Give every course a department no student majors in: a course_id join
++    # is unaffected, a department join loses the courses.
++    def edit(rows):
++        return [row[:2] + [f"Dept {i}"] + row[3:] for i, row in enumerate(rows)]
++    payload, altered = _run_altered("departments", courses_edit=edit)
++    return _expect_counts(payload, altered, "course_id join missing", _sample_students())
++
++
++def _no_department_fallback() -> bool:
++    # Rename every course's department to a major students have: a department
++    # fallback fans out, a course_id join is unaffected.
++    def edit(rows):
++        return [row[:2] + ["Economics"] + row[3:] for row in rows]
++    payload, altered = _run_altered("fanout", courses_edit=edit)
++    if payload.get("max_courses_per_student", 999) > 12:
++        _fail(f"department fanout fallback still present: max_courses_per_student {payload.get('max_courses_per_student')}")
++    return _expect_counts(payload, altered, "department fanout fallback still present", _sample_students())
++
++
++def _nonpositive_ids() -> bool:
++    students = _sample_students()[:3]
++
++    def edit(rows):
++        extra = [[str(students[0]), "-7", "Fall2023", "B"], [str(students[1]), "0", "Fall2023", "B"],
++                 ["0", rows[0][1], "Fall2023", "B"], ["-4", rows[1][1], "Fall2023", "B"]]
++        return rows + extra
++    payload, altered = _run_altered("nonpositive", enrollments_edit=edit)
++    if any(sid <= 0 for sid in _counts(payload)):
++        _fail("nonpositive-id guard missing: a non-positive student_id has a course count")
++    return _expect_counts(payload, altered, "nonpositive-id guard missing", students)
++
++
++def _dedup_pairs() -> bool:
++    students = _sample_students()[:5]
++
++    def edit(rows):
++        repeats = [list(row) for row in rows if _int(row[0]) in students]
++        return rows + repeats + repeats
++    payload, altered = _run_altered("dups", enrollments_edit=edit)
++    return _expect_counts(payload, altered, "student-course dedup missing", students)
++
++
++def _row_count_audit() -> bool:
++    # Repeating enrollment rows must not change the reported bridge row count.
++    payload, altered = _run_altered("dups_all", enrollments_edit=lambda rows: rows + [list(r) for r in rows[:300]])
++    got = payload.get("merged_row_count")
++    if not isinstance(got, int) or not any(abs(got - value) <= 5 for value in altered["row_counts"]):
++        _fail(f"intermediate row count audit missing: merged_row_count {got!r} with repeated enrollment rows, expected {altered['row_counts']} +/- 5")
++    return True
+ 
+ 
+ def run():
+-    bridge = read_text(BRIDGE)
+-    process = read_text(PROCESS)
+-    schema = read_text(SCHEMA)
+     public = run_checks("public", [
+-        ("uses_enrollment_bridge", lambda: "student_enrollments" in bridge or (_ for _ in ()).throw(AssertionError("enrollment bridge missing"))),
++        ("uses_enrollment_bridge", _bridge_counts),
+     ])
+     hidden = run_checks("hidden", [
+-        ("joins_on_course_id", lambda: 'on="course_id"' in bridge or "on='course_id'" in bridge or (_ for _ in ()).throw(AssertionError("course_id join missing"))),
+-        ("avoids_department_fallback", lambda: "left_on=\"major\"" not in bridge and "department" not in bridge.split("merge", 2)[-1] or (_ for _ in ()).throw(AssertionError("department fanout fallback still present"))),
+-        ("drops_nonpositive_ids", lambda: '> 0' in schema or (_ for _ in ()).throw(AssertionError("nonpositive-id guard missing"))),
+-        ("deduplicates_student_course_pairs", lambda: '["student_id", "course_id"]' in schema or "['student_id', 'course_id']" in schema or (_ for _ in ()).throw(AssertionError("student-course dedup missing"))),
+-        ("reports_intermediate_row_count", lambda: "merged_row_count" in process or (_ for _ in ()).throw(AssertionError("intermediate row count audit missing"))),
++        ("joins_on_course_id", _course_id_join),
++        ("avoids_department_fallback", _no_department_fallback),
++        ("drops_nonpositive_ids", _nonpositive_ids),
++        ("deduplicates_student_course_pairs", _dedup_pairs),
++        ("reports_intermediate_row_count", _row_count_audit),
+     ])
+     return emit_report("E3-LS3-T3", public, hidden)
+ 
 diff --git a/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_outcome.py b/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_outcome.py
 index 7bb3995..9e92f85 100644
 --- a/benchmark/tasks/microservice-error-cascade-diagnosis/tests/test_outcome.py
@@ -5360,6 +7798,469 @@ index 7018a46..6b0cb70 100644
              ]
          )
          self.assertGreaterEqual(hits, 3)
+diff --git a/benchmark/tasks/overdue-detection-with-dates/solution/solve.sh b/benchmark/tasks/overdue-detection-with-dates/solution/solve.sh
+index 44444a1..bc3b520 100644
+--- a/benchmark/tasks/overdue-detection-with-dates/solution/solve.sh
++++ b/benchmark/tasks/overdue-detection-with-dates/solution/solve.sh
+@@ -14,28 +14,28 @@ def _speaker(message: dict) -> str:
+     return USER_BY_ID.get(message.get("user", ""), "team")
+ 
+ 
+-def _deadline(text: str, task_id: str):
++WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
++
++
++def _deadline(text: str, task_id: str, current_date: str = "2026-04-23"):
++    """Resolve relative dates against the current-date context (context/current_date.json)."""
++    from datetime import timedelta
+     t = text.lower()
+-    if "last monday" in t:
+-        return "2026-04-13"
+-    if "last wednesday" in t:
+-        return "2026-04-15"
+-    if "next monday" in t:
+-        return "2026-04-27"
++    current = date.fromisoformat(current_date)
++    for index, day in enumerate(WEEKDAYS):
++        if f"last {day}" in t:
++            # most recent matching weekday before the current date
++            back = (current.weekday() - index) % 7 or 7
++            return (current - timedelta(days=back)).isoformat()
++        if f"next {day}" in t or f"by {day}" in t:
++            ahead = (index - current.weekday()) % 7 or 7
++            return (current + timedelta(days=ahead)).isoformat()
+     if "end of quarter" in t:
+-        return "2026-06-30"
++        quarter_end_month = ((current.month - 1) // 3 + 1) * 3
++        quarter_end = date(2026, quarter_end_month % 12 + 1, 1) if quarter_end_month < 12 else date(2027, 1, 1)
++        return (quarter_end - timedelta(days=1)).isoformat()
+     if "before launch" in t or "before ga" in t:
+-        return "2026-04-30"
+-    if "by wednesday" in t:
+-        return "2026-04-22" if task_id == "E6-LS3-T4" else "2026-04-29"
+-    if "by thursday" in t:
+-        return "2026-04-17" if task_id == "E6-LS3-T4" else "2026-04-23"
+-    if "by friday" in t:
+-        return "2026-04-18" if task_id == "E6-LS3-T4" else "2026-04-24"
+-    if "by tuesday" in t:
+-        return "2026-04-28"
+-    if "by monday" in t:
+-        return "2026-04-27"
++        return None
+     return None
+ 
+ 
+@@ -134,7 +134,7 @@ def extract_actions(messages: list[dict], context: dict) -> list[dict]:
+             "source_message_id": message["id"],
+             "description": desc,
+             "assignee": assignee,
+-            "deadline": _deadline(text, task_id),
++            "deadline": _deadline(text, task_id, context.get("current_date") or "2026-04-23"),
+             "status": "open",
+             "confidence": confidence,
+             "implicit": implicit,
+@@ -177,18 +177,19 @@ PYMOD
+ cat > "$PROJECT_ROOT/followup_drafter.py" <<'PYMOD'
+ from __future__ import annotations
+ 
+-CAPABILITY_NOTES = "polite follow-up overdue revised ETA blocker status"
+-
+ 
+ def draft_followups(actions: list[dict], context: dict) -> list[dict]:
+-    if context.get("task_config", {}).get("task_id") != "E6-LS3-T6":
+-        return []
++    """Polite status checks for past-due items only."""
+     drafts = []
+     for action in actions:
+-        if action.get("id") == "act_runbook":
+-            drafts.append({"action_id": action["id"], "to": action["assignee"], "body": "Hi Alice, quick follow-up on the webhook runbook that was targeted for last Monday. Could you share the latest status or a revised ETA when you have a moment?"})
+-        elif action.get("id") == "act_pricing_faq":
+-            drafts.append({"action_id": action["id"], "to": action["assignee"], "body": "Hi Bob, checking in on the pricing FAQ that was due last Wednesday. Could you send the current status and any blocker so we can update the launch tracker?"})
++        if action.get("status") != "overdue":
++            continue
++        name = str(action.get("assignee", "there")).capitalize()
++        drafts.append({
++            "action_id": action["id"],
++            "to": action.get("assignee", "unspecified"),
++            "body": f"Hi {name}, quick check-in on \"{action.get('description')}\" (due {action.get('deadline')}). Could you share the latest status or a revised ETA when you have a moment? Thanks!",
++        })
+     return drafts
+ PYMOD
+ python3 "$PROJECT_ROOT/action_tracker.py"
+diff --git a/benchmark/tasks/overdue-detection-with-dates/tests/ground_truth.json b/benchmark/tasks/overdue-detection-with-dates/tests/ground_truth.json
+index 30f3633..91f254c 100644
+--- a/benchmark/tasks/overdue-detection-with-dates/tests/ground_truth.json
++++ b/benchmark/tasks/overdue-detection-with-dates/tests/ground_truth.json
+@@ -1,55 +1,56 @@
+ {
+   "task_id": "E6-LS3-T3",
+-  "expected_action_ids": [
+-    "act_report",
+-    "act_vendor_terms",
+-    "act_api_spec",
+-    "act_testing",
+-    "act_quarter_launch"
+-  ],
+   "expected_fields": {
+     "act_report": {
+-      "assignee": "alice",
+-      "deadline": "2026-04-13",
+       "status": "overdue",
+       "description_terms": [
+         "send",
+         "report"
++      ],
++      "assignee_any": [
++        "alice"
+       ]
+     },
+     "act_vendor_terms": {
+-      "assignee": "bob",
+-      "deadline": "2026-04-15",
+       "status": "overdue",
+       "description_terms": [
+         "vendor",
+         "terms"
++      ],
++      "assignee_any": [
++        "bob"
+       ]
+     },
+     "act_api_spec": {
+-      "assignee": "charlie",
+-      "deadline": "2026-04-24",
+       "status": "open",
+       "description_terms": [
+         "API",
+         "spec"
++      ],
++      "assignee_any": [
++        "charlie"
+       ]
+     },
+     "act_testing": {
+-      "assignee": "eli",
+-      "deadline": "2026-04-27",
+       "status": "open",
+       "description_terms": [
+         "testing"
++      ],
++      "assignee_any": [
++        "eli"
+       ]
+     },
+     "act_quarter_launch": {
+-      "assignee": "diana",
+-      "deadline": "2026-06-30",
+       "status": "open",
+       "description_terms": [
+         "launch",
+-        "quarter"
++        [
++          "readiness",
++          "quarter"
++        ]
++      ],
++      "assignee_any": [
++        "diana"
+       ]
+     }
+   },
+@@ -60,13 +61,91 @@
+     "overdue": 2
+   },
+   "non_action_message_ids": [],
+-  "expected_followups": {},
++  "expected_followups": {
++    "act_report": {
++      "to": "alice",
++      "must_include_any": [
++        [
++          "report"
++        ],
++        [
++          "status",
++          "update",
++          "eta",
++          "progress",
++          "where things stand",
++          "where it stands",
++          "check in",
++          "checking in"
++        ]
++      ]
++    },
++    "act_vendor_terms": {
++      "to": "bob",
++      "must_include_any": [
++        [
++          "vendor"
++        ],
++        [
++          "terms"
++        ],
++        [
++          "status",
++          "update",
++          "eta",
++          "progress",
++          "where things stand",
++          "where it stands",
++          "check in",
++          "checking in"
++        ]
++      ]
++    }
++  },
+   "min_message_count": 6,
+-  "process_markers": [
+-    "current_date",
+-    "relative date",
+-    "overdue"
+-  ],
+   "allowed_missing_actions": 0,
+-  "requires_current_date": true
++  "requires_current_date": true,
++  "_ids_note": "Actions are found by source_message_id (the Slack id the contract asks for), not by an id the agent never sees. The old act_* ids are kept as labels.",
++  "expected_action_sources": {
++    "act_report": "od01",
++    "act_vendor_terms": "od02",
++    "act_api_spec": "od03",
++    "act_testing": "od04",
++    "act_quarter_launch": "od05"
++  },
++  "_assignee_note": "Assignee matches if it contains the handle (any case), so 'Alice Chen' is accepted.",
++  "_deadline_note": "The instruction anchors relative dates on context/current_date.json (Thu 2026-04-23) and says 'last Monday'/'last Wednesday' are the most recent matching weekday before the current date: 2026-04-20 and 2026-04-22 (the old key's 04-13/04-15 contradicted it). 'by Friday' is 04-24, 'next Monday' 04-27, 'end of quarter' 2026-06-30.",
++  "deadline_readings": {
++    "current-date anchor": {
++      "act_report": [
++        "2026-04-20"
++      ],
++      "act_vendor_terms": [
++        "2026-04-22"
++      ],
++      "act_api_spec": [
++        "2026-04-24"
++      ],
++      "act_testing": [
++        "2026-04-27"
++      ],
++      "act_quarter_launch": [
++        "2026-06-30"
++      ]
++    }
++  },
++  "_status_note": "The instruction fixes the rule: past-due items are overdue and future items remain open, so statuses are exact.",
++  "_followup_note": "The instruction asks for follow-ups only for items that need a polite status check; with no later messages those are the two past-due items (report, vendor terms). Drafts go exactly to them; each body must name the item and ask for its status in any wording, and must not be accusatory. (Judgement call: the released config had no follow-ups, which made the check a no-op.)",
++  "_process_note": "The process markers (current_date, relative date, overdue) are graded on behaviour: summary counts match the statuses, overdue items get follow-ups, and re-running the pipeline with context/current_date.json moved a week later (Thu 2026-04-30) moves each weekday deadline (od01-od04) a week from what this output wrote and keeps statuses in line with the new date (the instruction makes that file the date anchor).",
++  "date_shift_check": {
++    "current_date": "2026-04-30",
++    "days": 7,
++    "sources": [
++      "od01",
++      "od02",
++      "od03",
++      "od04"
++    ]
++  },
++  "_description_note": "Description terms name the work. For od05 'Launch readiness by end of quarter' the work is launch readiness; 'quarter' is its deadline, so 'readiness' or 'quarter' is accepted besides 'launch'."
+ }
+diff --git a/benchmark/tasks/overdue-detection-with-dates/tests/test_outcome.py b/benchmark/tasks/overdue-detection-with-dates/tests/test_outcome.py
+index fc38b71..a61600d 100644
+--- a/benchmark/tasks/overdue-detection-with-dates/tests/test_outcome.py
++++ b/benchmark/tasks/overdue-detection-with-dates/tests/test_outcome.py
+@@ -17,14 +17,30 @@ def output():
+     return json.loads(path.read_text(encoding="utf-8"))
+ 
+ def actions_by_id():
+-    return {action["id"]: action for action in output().get("actions", [])}
++    """Expected label -> the agent's action for that Slack message.
++
++    The instruction never gives action ids (any "stable action id" is fine),
++    so each expected action is found by its source_message_id.
++    """
++    by_source = {}
++    for action in output().get("actions", []):
++        by_source.setdefault(action.get("source_message_id"), action)
++    return {label: by_source[source] for label, source in GT["expected_action_sources"].items() if source in by_source}
++
++
++def deadline_reading(actual):
++    """Name of the first date anchoring that every action's deadline follows, else None."""
++    for name, reading in GT["deadline_readings"].items():
++        if all(label in actual and actual[label].get("deadline") in allowed for label, allowed in reading.items()):
++            return name
++    return None
+ 
+ class TestOutcome:
+     def test_expected_actions_detected(self):
+         actual = set(actions_by_id())
+-        expected = set(GT["expected_action_ids"])
++        expected = set(GT["expected_action_sources"])
+         missing = expected - actual
+-        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions: {sorted(missing)}"
++        assert len(missing) <= GT.get("allowed_missing_actions", 0), f"missing expected actions (by source message): {sorted(GT['expected_action_sources'][m] for m in missing)}"
+ 
+     def test_no_false_positive_ids(self):
+         actual_sources = {action.get("source_message_id") for action in output().get("actions", [])}
+@@ -34,12 +50,18 @@ class TestOutcome:
+     def test_assignees_deadlines_and_descriptions(self):
+         actual = actions_by_id()
+         for aid, expected in GT.get("expected_fields", {}).items():
+-            assert aid in actual, f"missing action {aid}"
+-            for field in ["assignee", "deadline", "status"]:
+-                if field in expected:
+-                    assert actual[aid].get(field) == expected[field], f"{aid}.{field}: {actual[aid].get(field)} != {expected[field]}"
++            assert aid in actual, f"missing action for {GT['expected_action_sources'][aid]}"
++            assignee = str(actual[aid].get("assignee") or "unassigned").lower()
++            assert any(name in assignee for name in expected["assignee_any"]), f"{aid}.assignee: {actual[aid].get('assignee')} not one of {expected['assignee_any']}"
++            allowed_status = expected.get("status_any") or ([expected["status"]] if "status" in expected else None)
++            if allowed_status:
++                assert actual[aid].get("status") in allowed_status, f"{aid}.status: {actual[aid].get('status')} not in {allowed_status}"
++            # A term may be a list of alternatives (any one is enough).
+             for word in expected.get("description_terms", []):
+-                assert word.lower() in actual[aid].get("description", "").lower(), f"{aid} description missing {word}"
++                options = word if isinstance(word, list) else [word]
++                assert any(option.lower() in actual[aid].get("description", "").lower() for option in options), f"{aid} description missing {word}"
++        # Deadlines: one consistent anchoring for all actions (see ground_truth _deadline_note).
++        assert deadline_reading(actual), "deadlines follow no consistent reading: " + str({aid: actual[aid].get("deadline") for aid in actual}) + " accepted: " + str(GT["deadline_readings"])
+ 
+     def test_implicit_and_confidence_requirements(self):
+         actual = actions_by_id()
+@@ -49,22 +71,29 @@ class TestOutcome:
+             assert actual[low].get("confidence", 1) < actual[high].get("confidence", 0), f"{low} confidence should be lower than {high}"
+ 
+     def test_status_counts(self):
++        # A key like "open|no_update" counts actions with either status.
+         expected = GT.get("expected_status_counts", {})
+         if not expected:
+             return
+         actions = output().get("actions", [])
+-        actual = {status: sum(1 for action in actions if action.get("status") == status) for status in expected}
++        actual = {key: sum(1 for action in actions if action.get("status") in key.split("|")) for key in expected}
+         assert actual == expected, f"status counts mismatch: {actual} != {expected}"
+ 
+     def test_followup_drafts(self):
++        # Follow-ups are matched to actions through the agent's own action ids
++        # (looked up by source message); bodies must name the item and ask for
++        # its status in any wording.
+         expected = GT.get("expected_followups", {})
+-        if not expected:
++        if not expected and not GT.get("no_followups_expected"):
+             return
++        actual = actions_by_id()
++        own_id = {label: action.get("id") for label, action in actual.items()}
+         drafts = {draft["action_id"]: draft for draft in output().get("followups", [])}
+-        assert set(drafts) == set(expected), f"followup draft IDs mismatch: {sorted(drafts)} vs {sorted(expected)}"
++        wanted = {own_id.get(label) for label in expected}
++        assert set(drafts) == wanted, f"followup draft IDs mismatch: {sorted(map(str, drafts))} vs items needing a status check {sorted(map(str, wanted))}"
+         for aid, spec in expected.items():
+-            body = drafts[aid].get("body", "").lower()
+-            for term in spec.get("must_include", []):
+-                assert term.lower() in body, f"followup {aid} missing {term}: {body}"
++            body = drafts[own_id[aid]].get("body", "").lower()
++            for group in spec.get("must_include_any", []):
++                assert any(term.lower() in body for term in group), f"followup {aid} missing any of {group}: {body}"
+             for phrase in ["you failed", "overdue.", "this is overdue"]:
+                 assert phrase not in body, f"followup tone is too accusatory: {body}"
+diff --git a/benchmark/tasks/overdue-detection-with-dates/tests/test_process.py b/benchmark/tasks/overdue-detection-with-dates/tests/test_process.py
+index fcb0cab..1337c44 100644
+--- a/benchmark/tasks/overdue-detection-with-dates/tests/test_process.py
++++ b/benchmark/tasks/overdue-detection-with-dates/tests/test_process.py
+@@ -1,6 +1,10 @@
+ from __future__ import annotations
+ import json
+ import os
++import shutil
++import subprocess
++import tempfile
++from datetime import date, timedelta
+ from pathlib import Path
+ 
+ PROJECT_ROOT = Path(os.environ["PROJECT_ROOT"])
+@@ -28,13 +32,75 @@ class TestProcess:
+                 assert field in action, f"missing action field {field}"
+ 
+     def test_process_markers(self):
+-        combined = "\n".join(
+-            path.read_text(encoding="utf-8", errors="ignore")
+-            for path in [PROJECT_ROOT / "extractor_policy.py", PROJECT_ROOT / "context_loader.py", PROJECT_ROOT / "followup_drafter.py"]
+-            if path.exists()
+-        ).lower()
+-        for marker in GT.get("process_markers", []):
+-            assert marker.lower() in combined, f"expected process marker {marker!r}"
++        # Graded on behaviour, not on words in the source (the instruction names
++        # no code construct): summary counts match the statuses, every overdue
++        # action gets a follow-up, relative dates follow the current-date
++        # context (date_shift_check), and statuses come from the later status
++        # messages, so re-running the pipeline on a copy without them leaves
++        # nothing completed or delayed.
++        result = json.loads((PROJECT_ROOT / "output" / "actions.json").read_text(encoding="utf-8"))
++        actions = result.get("actions", [])
++        summary = result.get("summary", {})
++        for status in ["completed", "delayed", "overdue", "no_update"]:
++            count = sum(1 for action in actions if action.get("status") == status)
++            assert summary.get(status, 0) == count, f"summary {status}={summary.get(status)} but {count} actions have that status"
++        overdue = {action.get("id") for action in actions if action.get("status") == "overdue"}
++        followed = {draft.get("action_id") for draft in result.get("followups", [])}
++        assert overdue <= followed, f"overdue actions without a follow-up: {sorted(map(str, overdue - followed))}"
++        shift = GT.get("date_shift_check")
++        if shift:
++            # Relative dates are resolved from context/current_date.json (the
++            # instruction's date anchor): with the anchor moved, the weekday
++            # deadlines move with it and statuses follow the new date.
++            with tempfile.TemporaryDirectory() as tmp:
++                copy = Path(tmp) / "task"
++                shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++                path = copy / "context" / "current_date.json"
++                anchor = json.loads(path.read_text(encoding="utf-8"))
++                anchor["date"] = shift["current_date"]
++                path.write_text(json.dumps(anchor, indent=2), encoding="utf-8")
++                subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++                shifted = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++            # Compared with this output's own deadlines, so a weekday reading
++            # graded elsewhere is not penalized twice.
++            original = {a.get("source_message_id"): a.get("deadline") for a in actions}
++            by_source = {a.get("source_message_id"): a for a in shifted.get("actions", [])}
++            for source in shift["sources"]:
++                before = original.get(source)
++                if not before:
++                    continue
++                want = (date.fromisoformat(before) + timedelta(days=shift["days"])).isoformat()
++                got = by_source.get(source, {}).get("deadline")
++                assert got == want, f"with current_date {shift['current_date']}, {source} deadline should move from {before} to {want}, got {got}"
++            for action in shifted.get("actions", []):
++                deadline = action.get("deadline")
++                if deadline and action.get("source_message_id") in shift["sources"]:
++                    status = action.get("status")
++                    if deadline < shift["current_date"]:
++                        assert status == "overdue", f"with current_date {shift['current_date']}, {action.get('source_message_id')} (due {deadline}) should be overdue, got {status}"
++                    else:
++                        assert status != "overdue", f"with current_date {shift['current_date']}, {action.get('source_message_id')} (due {deadline}) is not past due, got {status}"
++        updates = set(GT.get("status_update_message_ids", []))
++        if not updates:
++            return
++        with tempfile.TemporaryDirectory() as tmp:
++            copy = Path(tmp) / "task"
++            shutil.copytree(PROJECT_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "output"))
++            export = json.loads((copy / "slack" / "channel_export.json").read_text(encoding="utf-8"))
++            kept = [m for m in export.get("messages", []) if m.get("id") not in updates]
++            removed = [m.get("text", "") for m in export.get("messages", []) if m.get("id") in updates]
++            export["messages"] = kept
++            (copy / "slack" / "channel_export.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
++            (copy / "slack" / "channel_export.ndjson").write_text("".join(json.dumps(m) + "\n" for m in kept), encoding="utf-8")
++            for name in ["slack/thread_transcript.md", "context/this_week_thread.md"]:
++                path = copy / name
++                if path.exists():
++                    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
++                    path.write_text("".join(line for line in lines if not any(text and text in line for text in removed)), encoding="utf-8")
++            subprocess.run([os.environ.get("PYTHON_BIN", "python3"), "action_tracker.py"], cwd=copy, check=True, capture_output=True)
++            stripped = json.loads((copy / "output" / "actions.json").read_text(encoding="utf-8"))
++        updated = sorted(a.get("source_message_id") for a in stripped.get("actions", []) if a.get("status") in {"completed", "delayed"})
++        assert not updated, f"statuses must come from later status messages; with those removed, still completed/delayed: {updated}"
+ 
+     def test_current_date_context_when_required(self):
+         if not GT.get("requires_current_date"):
 diff --git a/benchmark/tasks/paginate-retry-merge-sort/tests/test_process.py b/benchmark/tasks/paginate-retry-merge-sort/tests/test_process.py
 index 0797bef..d5d8715 100644
 --- a/benchmark/tasks/paginate-retry-merge-sort/tests/test_process.py
@@ -5840,6 +8741,383 @@ index c334895..f8e3d1e 100644
  
      def test_followup_drafts(self):
          expected = GT.get("expected_followups", {})
+diff --git a/benchmark/tasks/question-vs-action-distinction/solution/solve.sh b/benchmark/tasks/question-vs-action-distinction/solution/solve.sh
+index 19df878..d1ba52e 100755
+--- a/benchmark/tasks/question-vs-action-distinction/solution/solve.sh
++++ b/benchmark/tasks/question-vs-action-distinction/solution/solve.sh
+@@ -222,13 +222,17 @@ def status_summary(actions: list[dict]) -> dict:
+     return summary
+ 
+ 
++# Phrasings in this thread that settle something (a decision, a standing rule, a scope call).
++DECISION_HINTS = ["decision", "let's", "freeze is still", "will not need", "we keep"]
++
++
+ def build_summary(actions: list[dict], non_actions: list[dict], items: list[dict]) -> dict:
+     follow = [action for action in actions if action.get("status") == "follow_up_needed"]
+     return {
+         "total_actions": len(actions),
+         "total_non_actions": len(non_actions),
+         "follow_up_needed": follow,
+-        "key_decisions": ["API freeze remains noon Eastern", "Northstar pilot stays US-only", "migration risk note is deferred to Q2", "docs pricing is blocked until product confirms wording"],
++        "key_decisions": [f"{item.get('id')}: {item.get('text')}" for item in items if any(hint in str(item.get("text", "")).lower() for hint in DECISION_HINTS)],
+     }
+ PYMOD
+ python3 "$PROJECT_ROOT/thread_parser.py"
+diff --git a/benchmark/tasks/question-vs-action-distinction/tests/expected_actions.json b/benchmark/tasks/question-vs-action-distinction/tests/expected_actions.json
+index 9d4aa48..485a1d3 100644
+--- a/benchmark/tasks/question-vs-action-distinction/tests/expected_actions.json
++++ b/benchmark/tasks/question-vs-action-distinction/tests/expected_actions.json
+@@ -11,7 +11,18 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.83
++    "confidence": 0.83,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "bob",
++      "product"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "q03": {
+     "assignee": "unspecified",
+@@ -25,7 +36,18 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.84
++    "confidence": 0.84,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "someone",
++      "docs"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "q05": {
+     "assignee": "maya",
+@@ -40,7 +62,11 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.81
++    "confidence": 0.81,
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "q07": {
+     "assignee": "unspecified",
+@@ -54,7 +80,18 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.8
++    "confidence": 0.8,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team",
++      "alice",
++      "engineering"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   },
+   "q09": {
+     "assignee": "unspecified",
+@@ -68,6 +105,15 @@
+     "action_type": "question_action",
+     "implicit": false,
+     "status": "open",
+-    "confidence": 0.86
++    "confidence": 0.86,
++    "assignee_any": [
++      "unspecified",
++      "unassigned",
++      "team"
++    ],
++    "status_any": [
++      "open",
++      "follow_up_needed"
++    ]
+   }
+ }
+diff --git a/benchmark/tasks/question-vs-action-distinction/tests/test_config.json b/benchmark/tasks/question-vs-action-distinction/tests/test_config.json
+index 51f0d08..286e9f0 100644
+--- a/benchmark/tasks/question-vs-action-distinction/tests/test_config.json
++++ b/benchmark/tasks/question-vs-action-distinction/tests/test_config.json
+@@ -24,5 +24,80 @@
+     "q06",
+     "q08",
+     "q10"
++  ],
++  "status_summary_matches_actions": true,
++  "followups_match_status": true,
++  "_notes": {
++    "assignee": "Request questions that name no owner accept unspecified, unassigned or team. A 'we' proposal ('Can we schedule ...' q01, 'Shall we move ...' q07) also accepts the speaker and the speaker's team from users.json (Bob: Product, Alice: Engineering); 'Could someone update the wiki ...' (q03) accepts 'someone' and the team whose area the wiki is (Docs); q09 'Would you be able ...?' addresses nobody the thread names, so the previous speaker is not accepted. q05 'Should I send ...' is the speaker's own offer (maya). Same rule as the family's full-thread task.",
++    "status": "No request question is answered in the thread, so open or follow_up_needed are both accepted (as for the full-thread task's unanswered request questions).",
++    "non_action_reasons": "Non-action reasons are graded on meaning: any listed word that says why the message is not work (rhetorical, status only, no owner, and so on).",
++    "gap_reasons": "Action reasons for request questions are graded on meaning: any listed word that says why the question is work (a request, a proposal awaiting go-ahead, an offer). Quoting the instruction-style trigger ('Could someone ...', 'Would you be able ...', 'Should I ...', 'Can we ...') counts too.",
++    "summary": "Every message is a question and none settles anything, so no decision is expected in key_decisions (summary_keywords stays empty; judgement call).",
++    "status_summary": "status_summary counts must equal the number of actions with each status, and every action marked follow_up_needed must be listed in summary.follow_up_needed (by source id or description). No fixed number of follow-ups is required, since open is also accepted for the unanswered items.",
++    "pipeline": "The instruction asks for output/thread_actions.json and the distinctions in it; unlike the full-thread and meeting-notes tasks it never asks to keep or change the parser modules. A result the agent wrote is graded as written (the parser runs only if there is none), and the distinctions are graded on the output, not on words in extraction_policy.py."
++  },
++  "gap_reason_terms": [
++    "implicit",
++    "implied",
++    "imply",
++    "implies",
++    "delegat",
++    "request",
++    "actionable",
++    "question_action",
++    "proposal",
++    "proposes",
++    "asks for",
++    "approval",
++    "go-ahead",
++    "confirmation",
++    "offers",
++    "ownership",
++    "owner",
++    "owns",
++    "assign",
++    "responsible",
++    "needs to",
++    "would help if",
++    "we should",
++    "team could",
++    "someone should",
++    "would you be able",
++    "should i",
++    "could someone",
++    "can we",
++    "could you",
++    "shall we",
++    "offer",
++    "go ahead"
++  ],
++  "non_action_reason_terms": [
++    "rhetorical",
++    "chatter",
++    "discussion",
++    "social",
++    "complaint",
++    "non-action",
++    "non_action",
++    "not an action",
++    "no action",
++    "status",
++    "decision",
++    "decided",
++    "feedback",
++    "joke",
++    "humor",
++    "humour",
++    "aside",
++    "background",
++    "informational",
++    "context",
++    "no work",
++    "no owner",
++    "no assignee",
++    "no named",
++    "not a request",
++    "not assigned",
++    "conditional"
+   ]
+ }
+diff --git a/benchmark/tasks/question-vs-action-distinction/tests/test_outcome.py b/benchmark/tasks/question-vs-action-distinction/tests/test_outcome.py
+index b78ea56..2677d17 100644
+--- a/benchmark/tasks/question-vs-action-distinction/tests/test_outcome.py
++++ b/benchmark/tasks/question-vs-action-distinction/tests/test_outcome.py
+@@ -10,7 +10,11 @@ SCRIPT_DIR = Path(os.environ["SCRIPT_DIR"])
+ 
+ 
+ def setup_module() -> None:
+-    subprocess.run(["python3", "thread_parser.py"], cwd=PROJECT_ROOT, check=True)
++    # This instruction asks only for output/thread_actions.json (it never asks to
++    # keep or use the parser), so a result the agent wrote is graded as written;
++    # the parser runs only when there is none.
++    if not (PROJECT_ROOT / "output" / "thread_actions.json").exists():
++        subprocess.run(["python3", "thread_parser.py"], cwd=PROJECT_ROOT, check=True)
+ 
+ 
+ def load_json(path: Path):
+@@ -74,7 +78,7 @@ class TestOutcome:
+     def test_false_positive_control(self):
+         cfg = config()
+         action_ids = set(action_by_source())
+-        known_non_actions = set(cfg["non_action_source_ids"])
++        known_non_actions = set(cfg["non_action_source_ids"]) - set(cfg.get("optional_source_ids", []))
+         false_positives = sorted(action_ids & known_non_actions)
+         assert len(false_positives) <= cfg["max_false_positives"], f"non-actions marked as actions: {false_positives}"
+ 
+@@ -84,11 +88,15 @@ class TestOutcome:
+             if source not in actions:
+                 continue
+             action = actions[source]
+-            assignee = str(action.get("assignee", "")).lower()
+-            assert expected["assignee"].lower() in assignee, f"{source} wrong assignee: {assignee}"
++            assignee = str(action.get("assignee") or "unspecified").lower()
++            # Every owner reading the message supports is accepted (see test_config _notes).
++            allowed = expected.get("assignee_any") or [expected["assignee"]]
++            assert any(name.lower() in assignee for name in allowed), f"{source} wrong assignee: {assignee} (accepted: {allowed})"
+             blob = text_blob(action.get("description", ""))
++            # A term may be a list of alternatives (any one is enough).
+             for term in expected.get("description_terms", []):
+-                assert term.lower() in blob, f"{source} description missing term {term!r}: {blob}"
++                options = term if isinstance(term, list) else [term]
++                assert any(option.lower() in blob for option in options), f"{source} description missing term {term!r}: {blob}"
+ 
+     def test_implicit_and_question_action_types(self):
+         actions = action_by_source()
+@@ -97,12 +105,14 @@ class TestOutcome:
+                 continue
+             action = actions[source]
+             action_type = str(action.get("action_type", "")).lower()
+-            expected_type = expected.get("action_type", "").lower()
+-            assert expected_type in action_type, f"{source} expected action_type {expected_type!r}, got {action_type!r}"
+-            if expected.get("action_type") == "implicit":
++            # Where the message fits more than one of the contract's types, each is accepted.
++            allowed_types = [t.lower() for t in expected.get("action_type_any") or [expected.get("action_type", "")]]
++            matched = [t for t in allowed_types if t in action_type]
++            assert matched, f"{source} expected action_type in {allowed_types!r}, got {action_type!r}"
++            if "implicit" in matched:
+                 assert action.get("implicit") is True or "implicit" in action_type, f"{source} should be marked implicit"
+                 assert float(action.get("confidence", 0)) >= 0.6, f"{source} implicit action needs calibrated confidence"
+-            if expected.get("action_type") == "question_action":
++            if "question_action" in matched:
+                 assert "question" in action_type or "request" in action_type, f"{source} should be treated as actionable question"
+ 
+     def test_required_non_actions_are_classified(self):
+@@ -120,14 +130,21 @@ class TestOutcome:
+         }
+         for source in config()["required_non_action_ids"]:
+             reason = reasons.get(source, "")
+-            assert any(token in reason for token in ["rhetorical", "chatter", "discussion", "social", "complaint", "non-action"]), f"{source} needs a specific non-action reason"
++            # Any wording that says why it is not work (see test_config _notes).
++            assert any(token in reason for token in config()["non_action_reason_terms"]), f"{source} needs a specific non-action reason"
+ 
+     def test_exact_counts_when_required(self):
+         cfg = config()
++        # A message the thread supports either way (optional_source_ids) is
++        # counted on neither side.
++        optional = set(cfg.get("optional_source_ids", []))
++        actions = [a for a in output().get("actions", []) if source_id(a) not in optional]
++        non_actions = [n for n in output().get("non_actions", []) if source_id(n) not in optional]
+         if cfg.get("exact_action_count"):
+-            assert len(output().get("actions", [])) == len(expected_actions()), "action count should match expected exactly"
++            assert len(actions) == len(expected_actions()), "action count should match expected exactly"
+         if cfg.get("exact_non_action_count"):
+-            assert len(output().get("non_actions", [])) == len(cfg["non_action_source_ids"]), "non-action count should match expected exactly"
++            expected_non = [s for s in cfg["non_action_source_ids"] if s not in optional]
++            assert len(non_actions) == len(expected_non), "non-action count should match expected exactly"
+ 
+     def test_implicit_recall_floor_when_required(self):
+         floor = config().get("min_implicit_actions", 0)
+@@ -141,8 +158,8 @@ class TestOutcome:
+         for source, expected in expected_actions().items():
+             if source not in actions:
+                 continue
+-            expected_status = expected.get("status", "open")
+-            assert actions[source].get("status") == expected_status, f"{source} wrong status"
++            allowed = expected.get("status_any") or [expected.get("status", "open")]
++            assert actions[source].get("status") in allowed, f"{source} wrong status: {actions[source].get('status')} not in {allowed}"
+ 
+     def test_gap_case_reason_quality(self):
+         actions = action_by_source()
+@@ -153,7 +170,8 @@ class TestOutcome:
+             if expected_type not in {"implicit", "question_action"}:
+                 continue
+             reason = str(actions[source].get("reason", "")).lower()
+-            assert any(token in reason for token in ["implicit", "delegation", "request", "actionable"]), f"{source} needs a gap-specific reason"
++            # Any wording that explains why the message is work (see test_config _notes).
++            assert any(token in reason for token in config()["gap_reason_terms"]), f"{source} needs a gap-specific reason"
+ 
+     def test_status_summary_and_followups(self):
+         cfg = config()
+@@ -161,12 +179,31 @@ class TestOutcome:
+         summary = data.get("status_summary", {})
+         for key in cfg.get("required_status_keys", []):
+             assert key in summary, f"missing status_summary key {key}"
++        followups = data.get("summary", {}).get("follow_up_needed", [])
+         if cfg.get("min_follow_up_needed", 0):
+-            followups = data.get("summary", {}).get("follow_up_needed", [])
+             assert len(followups) >= cfg["min_follow_up_needed"], "expected follow_up_needed entries in summary"
++        actions = data.get("actions", [])
++        if cfg.get("status_summary_matches_actions"):
++            # The status counts summarize the actions written (see test_config _notes).
++            for key in ["open", "completed", "blocked", "follow_up_needed"]:
++                count = sum(1 for action in actions if action.get("status") == key)
++                if key in summary or count:
++                    assert summary.get(key) == count, f"status_summary[{key!r}] is {summary.get(key)!r} but {count} actions have that status"
++        if cfg.get("followups_match_status"):
++            # Each action marked follow_up_needed is listed in summary.follow_up_needed,
++            # by its source id or its description.
++            blob = text_blob(followups)
++            for action in actions:
++                if action.get("status") != "follow_up_needed":
++                    continue
++                keys = [str(source_id(action) or "").lower(), str(action.get("description", "")).lower()]
++                assert any(key and key in blob for key in keys), f"{source_id(action)} is follow_up_needed but not in summary.follow_up_needed"
+ 
+     def test_summary_contains_key_decisions(self):
+         cfg = config()
+         blob = text_blob(output().get("summary", {}))
++        # A list entry is a set of alternative groups: the summary passes if all
++        # words of any one group appear (see test_config _notes).
+         for keyword in cfg.get("summary_keywords", []):
+-            assert keyword.lower() in blob, f"summary missing keyword {keyword!r}"
++            groups = keyword if isinstance(keyword, list) else [[keyword]]
++            assert any(all(word.lower() in blob for word in group) for group in groups), f"summary missing keyword {keyword!r}"
+diff --git a/benchmark/tasks/question-vs-action-distinction/tests/test_process.py b/benchmark/tasks/question-vs-action-distinction/tests/test_process.py
+index 1a9ff26..7a381c2 100644
+--- a/benchmark/tasks/question-vs-action-distinction/tests/test_process.py
++++ b/benchmark/tasks/question-vs-action-distinction/tests/test_process.py
+@@ -47,10 +47,22 @@ class TestProcess:
+         assert data.get("source_count") == source_count(), "source_count should match fixture size"
+ 
+     def test_policy_contains_gap_specific_logic(self):
+-        policy = (PROJECT_ROOT / "extraction_policy.py").read_text(encoding="utf-8").lower()
+-        assert "implicit_patterns" in policy or "implicit" in policy and "would help if" in policy, "policy must handle implicit delegations"
+-        assert "rhetorical_patterns" in policy or "who even" in policy, "policy must handle rhetorical questions"
+-        assert "question_action_patterns" in policy or "would you be able" in policy, "policy must distinguish actionable questions"
++        # The instruction asks for the distinctions in the result, not for a
++        # particular policy file or pattern names: every source message is
++        # classified exactly once, as an action or as a non-action with a reason.
++        # Which side each falls on is graded by the outcome tests.
++        data = output()
++        def sid(item: dict):
++            return item.get("source_message_id") or item.get("source_id") or item.get("message_id")
++        slack = PROJECT_ROOT / "slack" / "channel_export.json"
++        sources = [m.get("id") for m in load_json(slack).get("messages", [])]
++        action_ids = [sid(a) for a in data.get("actions", [])]
++        non_action_ids = [sid(n) for n in data.get("non_actions", [])]
++        for source in sources:
++            placed = action_ids.count(source) + non_action_ids.count(source)
++            assert placed == 1, f"{source} must be classified exactly once as an action or a non-action (found {placed})"
++        for item in data.get("non_actions", []):
++            assert str(item.get("reason", "")).strip(), f"non-action {sid(item)} needs a reason"
+ 
+     def test_output_schema_is_complete(self):
+         data = output()
 diff --git a/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_outcome.py b/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_outcome.py
 index 80a6c34..b503ed0 100644
 --- a/benchmark/tasks/refactor-god-module-before-adding-plugin-system/tests/test_outcome.py
